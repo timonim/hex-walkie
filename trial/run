@@ -5,7 +5,10 @@ Takes over port 8765 from the hex-walkie service while it runs and starts the se
 whichever way it ends. Nothing is typed or pasted.
 """
 import array
+import ctypes
 import json
+import os
+import re
 import signal
 import ssl
 import subprocess
@@ -47,6 +50,22 @@ PROMPTS = [
 done = threading.Event()
 
 
+def for_terminal(text):
+    """Ghostty draws right-to-left text backwards, so give it the letters in the order they should appear."""
+    if os.environ.get("TERM_PROGRAM", "").lower() != "ghostty" or not re.search("[\u0590-\u05ff]", text):
+        return text
+    try:
+        lib = ctypes.CDLL("libfribidi.so.0")
+    except OSError:
+        return text
+    n = len(text)
+    src, out = (ctypes.c_uint32 * (n + 1))(*map(ord, text), 0), (ctypes.c_uint32 * (n + 1))()
+    rtl = ctypes.c_uint32(0x111)  # FRIBIDI_PAR_RTL
+    if not lib.fribidi_log2vis(src, n, ctypes.byref(rtl), out, None, None, None):
+        return text
+    return "".join(map(chr, out[:n]))
+
+
 class Trial:
     def __init__(self):
         self.lock = threading.Lock()
@@ -57,7 +76,7 @@ class Trial:
         if n == len(PROMPTS):
             return
         _, kind, text = PROMPTS[n]
-        print(f"\n\033[1m{n + 1}/{len(PROMPTS)}\033[0m  [{kind}]\n    \033[1;36m{text}\033[0m", flush=True)
+        print(f"\n\033[1m{n + 1}/{len(PROMPTS)}\033[0m  [{kind}]\n    \033[1;36m{for_terminal(text)}\033[0m", flush=True)
         # Many terminals show Hebrew backwards; notifications don't.
         subprocess.run(["notify-send", "-a", "Hex Walkie", "-t", "60000", "-h",
                         "string:x-canonical-private-synchronous:hex-walkie-trial",
