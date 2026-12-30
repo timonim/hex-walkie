@@ -6,6 +6,9 @@ Push-to-talk dictation from a phone (Galaxy S10e, LineageOS) into the focused wi
 - `index.html`: backup web client. Pair it by scanning `qr.png`.
 - `android/`: the phone app. `build.sh` builds it, `install.sh` installs and pairs it over USB.
 
+Bixby button: hold to talk, tap for Enter, double tap to switch language (one long buzz = English, three quick = Hebrew).
+Working with the screen off needs root; a LineageOS update can remove it.
+
 Not in git (see `.gitignore`), so back these up separately if they matter: `token`, `key.pem`, `cert.pem` and
 `android/signing.jks`. The server creates a new `token` if it is missing; the phone must then be paired again.
 

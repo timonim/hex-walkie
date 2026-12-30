@@ -86,7 +86,7 @@ public class MainActivity extends Activity {
         root.addView(pad, fill);
 
         LinearLayout r1 = row();
-        cell(r1, button("↵ Enter", v -> w.key("enter", "Sent Enter")));
+        cell(r1, button("↵ Enter", v -> w.enter()));
         auto = button("", v -> {
             w.prefs.edit().putBoolean("autoSend", !w.prefs.getBoolean("autoSend", false)).apply();
             render();
@@ -126,7 +126,7 @@ public class MainActivity extends Activity {
         enableButton.setVisibility(ButtonService.running ? View.GONE : View.VISIBLE);
         paint(enableButton, AMBER, 16);
         screen.setText(!ButtonService.running ? "Bixby button: –" : ButtonService.rootActive
-                ? "Bixby button works with the screen off" : "No root: Bixby button needs the screen on");
+                ? "Bixby button: hold to talk, tap for Enter, double tap for language" : "No root: Bixby button needs the screen on");
         if (ButtonService.rootActive) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         status.setText(w.status);
@@ -134,8 +134,8 @@ public class MainActivity extends Activity {
         int n = w.unsent().length;
         retry.setVisibility(n > 0 && w.sending == 0 ? View.VISIBLE : View.GONE);
         retry.setText("Paste " + n + " unsent now · hold to delete");
-        pad.setText(w.recording ? "LISTENING…" : w.sending > 0 ? "SENDING…" : "HOLD TO TALK");
-        paint(pad, w.recording ? RED : w.sending > 0 ? AMBER : LINE, 28);
+        pad.setText(w.recording() ? "LISTENING…" : w.sending > 0 ? "SENDING…" : "HOLD TO TALK");
+        paint(pad, w.recording() ? RED : w.sending > 0 ? AMBER : LINE, 28);
         boolean on = w.prefs.getBoolean("autoSend", false);
         auto.setText(on ? "Auto-Enter: ON" : "Auto-Enter: OFF");
         paint(auto, on ? BLUE : LINE, 16);

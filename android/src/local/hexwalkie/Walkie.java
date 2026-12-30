@@ -10,6 +10,7 @@ import android.media.MediaRecorder;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -45,6 +46,7 @@ final class Walkie {
     private static final int MAX_BYTES = RATE * 2 * 180; // 3 minutes
     private static final int MIN_BYTES = RATE * 2 * 3 / 10; // 0.3 s
     private static final int TAIL_MS = 150; // people release on the last syllable
+    static final int HOLD_MS = 300; // shorter presses of the button are taps
 
     private static Walkie instance;
     static synchronized Walkie get(Context c) {
@@ -61,15 +63,16 @@ final class Walkie {
     final SharedPreferences prefs;
 
     // UI state, main thread only. null means unknown and is shown as a dash.
-    boolean recording;
+    private Take current; // the recording in progress, if any
     int sending;
+    private int jobs; // everything queued for the PC, recordings included
     String status = "Hold the Bixby button or the pad below";
     String text;
     Boolean online;
     String language;
     Runnable listener;
 
-    private volatile boolean stopRequested;
+    private boolean lastClipFailed; // sender thread only
     private SSLContext tls;
     private String base, token;
 
@@ -79,6 +82,7 @@ final class Walkie {
         unsentDir = new File(c.getFilesDir(), "unsent");
         unsentDir.mkdirs();
         wake = c.getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hexwalkie:send");
+        wake.setReferenceCounted(false);
     }
 
     void changed() { main.post(() -> { if (listener != null) listener.run(); }); }
@@ -89,23 +93,39 @@ final class Walkie {
 
     // ---- recording ----
 
+    private static final class Take {
+        final long started = SystemClock.uptimeMillis();
+        volatile boolean stop, discard;
+    }
+
+    boolean recording() { return current != null; }
+
     void start() {
-        if (recording) return;
+        if (current != null && !current.stop) return;
         if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             buzzFail();
             say("Mic permission needed: open Hex Walkie", null);
             return;
         }
-        recording = true;
-        stopRequested = false;
+        Take t = new Take();
+        current = t;
         wake.acquire(5 * 60_000);
         say("Listening…", null);
-        new Thread(this::record, "record").start();
+        new Thread(() -> record(t), "record").start();
     }
 
-    void stop() { stopRequested = true; }
+    void stop() { if (current != null) current.stop = true; }
 
-    private void record() {
+    /** It was a tap, not speech. */
+    void discard() {
+        if (current == null) return;
+        current.discard = true;
+        current.stop = true;
+        current = null;
+        changed();
+    }
+
+    private void record(Take t) {
         ByteArrayOutputStream pcm = new ByteArrayOutputStream(RATE * 2 * 20);
         String error = null;
         boolean silent = true;
@@ -120,13 +140,14 @@ final class Walkie {
             byte[] buf = new byte[RATE / 25 * 2]; // 40 ms
             long until = Long.MAX_VALUE;
             boolean first = true;
-            while (pcm.size() < MAX_BYTES && System.currentTimeMillis() < until) {
+            while (!t.discard && pcm.size() < MAX_BYTES && System.currentTimeMillis() < until) {
                 int n = rec.read(buf, 0, buf.length);
                 if (n < 0) throw new IOException("Mic stopped (" + n + ")");
-                if (first) { buzz(30); first = false; } // felt only once audio is really flowing
+                // Felt only once audio is flowing and the press is long enough not to be a tap.
+                if (first && SystemClock.uptimeMillis() - t.started >= HOLD_MS) { first = false; buzz(30); }
                 for (int i = 0; i < n && silent; i++) if (buf[i] != 0) silent = false;
                 pcm.write(buf, 0, n);
-                if (stopRequested && until == Long.MAX_VALUE) until = System.currentTimeMillis() + TAIL_MS;
+                if (t.stop && until == Long.MAX_VALUE) until = System.currentTimeMillis() + TAIL_MS;
             }
         } catch (IOException | RuntimeException e) {
             Log.w(TAG, "record", e);
@@ -137,7 +158,8 @@ final class Walkie {
         final String err = error;
         final boolean mute = silent;
         main.post(() -> {
-            recording = false;
+            if (current == t) current = null;
+            if (t.discard) { releaseWake(); return; }
             // A recording cut short by an error is still sent if there's enough of it.
             if (pcm.size() < MIN_BYTES) {
                 if (err != null) buzzFail();
@@ -153,7 +175,7 @@ final class Walkie {
         });
     }
 
-    private void releaseWake() { if (!recording && sending == 0 && wake.isHeld()) wake.release(); }
+    private void releaseWake() { if (current == null && jobs == 0 && wake.isHeld()) wake.release(); }
 
     private static byte[] wav(byte[] pcm) {
         ByteBuffer b = ByteBuffer.allocate(44 + pcm.length).order(ByteOrder.LITTLE_ENDIAN);
@@ -167,15 +189,24 @@ final class Walkie {
 
     private void queue(String id, byte[] wav, boolean autoSend, File kept) {
         sending++;
-        if (!wake.isHeld()) wake.acquire(5 * 60_000);
         say("Sending to PC…", null);
-        sender.execute(() -> {
-            send(id, wav, autoSend, kept);
-            main.post(() -> { sending--; releaseWake(); changed(); });
+        job(() -> {
+            lastClipFailed = !send(id, wav, autoSend, kept);
+            main.post(() -> { sending--; changed(); });
         });
     }
 
-    private void send(String id, byte[] wav, boolean autoSend, File kept) {
+    /** Runs in order after everything already queued, so Enter can't overtake a dictation. */
+    private void job(Runnable r) {
+        jobs++;
+        wake.acquire(5 * 60_000);
+        sender.execute(() -> {
+            try { r.run(); } finally { main.post(() -> { jobs--; releaseWake(); }); }
+        });
+    }
+
+    /** Returns true if the text was pasted. */
+    private boolean send(String id, byte[] wav, boolean autoSend, File kept) {
         Exception last = null;
         for (int i = 0; i < 3; i++) {
             try {
@@ -192,7 +223,7 @@ final class Walkie {
                     buzzFail();
                     say(r.optString("error", "The PC reported a failure"), heard);
                 }
-                return;
+                return r.optBoolean("ok");
             } catch (Exception e) {
                 Log.w(TAG, "send", e);
                 last = e;
@@ -210,6 +241,7 @@ final class Walkie {
         } catch (IOException e) {
             say(why + ". Recording lost: " + e.getMessage(), null);
         }
+        return false;
     }
 
     File[] unsent() {
@@ -266,28 +298,53 @@ final class Walkie {
 
     void toggleLanguage() {
         say("Switching language…", null);
-        control.execute(() -> {
+        job(() -> {
             try {
                 JSONObject r = call("/api/toggle-lang", new byte[0], "text/plain", 30_000);
-                if (r.optBoolean("ok")) { applyStatus(r); say("Active: " + r.optString("model"), null); }
-                else { say(r.optString("error", "Couldn't switch language"), null); refresh(); }
+                if (r.optBoolean("ok")) {
+                    applyStatus(r);
+                    String lang = r.optString("language");
+                    if (lang.equals("he") || lang.equals("iw")) buzzHebrew(); else buzzEnglish();
+                    say("Active: " + r.optString("model"), null);
+                } else {
+                    buzzFail();
+                    say(r.optString("error", "Couldn't switch language"), null);
+                    refresh();
+                }
             } catch (Exception e) {
+                buzzFail();
                 applyStatus(null);
-                say("Can't reach the PC", null);
+                say(e instanceof Unpaired ? e.getMessage() : "Can't reach the PC", null);
             }
         });
     }
 
-    void key(String action, String done) {
-        control.execute(() -> {
-            try {
-                JSONObject r = call("/api/key", new JSONObject().put("action", action).toString()
-                        .getBytes(StandardCharsets.UTF_8), "application/json", 10_000);
-                say(r.optBoolean("ok") ? done : r.optString("error", "Failed"), null);
-            } catch (Exception e) {
-                say("Can't reach the PC", null);
+    /** Enter from the button. Skipped if the dictation it was meant to send never got pasted. */
+    void enter() {
+        boolean afterClip = sending > 0;
+        job(() -> {
+            if (afterClip && lastClipFailed) {
+                buzzFail();
+                say("Enter skipped: the dictation wasn't pasted", null);
+            } else {
+                sendKey("enter", "Sent Enter");
             }
         });
+    }
+
+    void key(String action, String done) { job(() -> sendKey(action, done)); }
+
+    private void sendKey(String action, String done) {
+        try {
+            JSONObject r = call("/api/key", new JSONObject().put("action", action).toString()
+                    .getBytes(StandardCharsets.UTF_8), "application/json", 10_000);
+            boolean ok = r.optBoolean("ok");
+            if (ok) buzz(20); else buzzFail();
+            say(ok ? done : r.optString("error", "Failed"), null);
+        } catch (Exception e) {
+            buzzFail();
+            say(e instanceof Unpaired ? e.getMessage() : "Can't reach the PC", null);
+        }
     }
 
     // ---- network ----
@@ -354,6 +411,8 @@ final class Walkie {
 
     private void buzz(long ms) { vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE)); }
     private void buzzFail() { vibrate(VibrationEffect.createWaveform(new long[] {0, 120, 90, 120}, -1)); }
+    private void buzzEnglish() { buzz(300); } // one long
+    private void buzzHebrew() { vibrate(VibrationEffect.createWaveform(new long[] {0, 50, 70, 50, 70, 50}, -1)); } // three quick
     private void vibrate(VibrationEffect e) {
         app.getSystemService(Vibrator.class).vibrate(e,
                 VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ACCESSIBILITY));

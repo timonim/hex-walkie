@@ -12,6 +12,7 @@ import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityEvent;
@@ -28,7 +29,7 @@ public class ButtonService extends AccessibilityService {
 
     // Without root the release never arrives once the screen is off, so finish the recording then.
     private final BroadcastReceiver screenOff = new BroadcastReceiver() {
-        @Override public void onReceive(Context c, Intent i) { if (!rootActive) Walkie.get(c).stop(); }
+        @Override public void onReceive(Context c, Intent i) { if (!rootActive) lostButton(); }
     };
 
     @Override protected void onServiceConnected() {
@@ -39,7 +40,7 @@ public class ButtonService extends AccessibilityService {
             @Override public void onActive(boolean active) {
                 main.post(() -> {
                     rootActive = active;
-                    if (!active) Walkie.get(ButtonService.this).stop(); // the release would be missed
+                    if (!active) lostButton();
                     Walkie.get(ButtonService.this).changed();
                 });
             }
@@ -58,7 +59,8 @@ public class ButtonService extends AccessibilityService {
         getSystemService(NotificationManager.class).createNotificationChannel(
                 new NotificationChannel("ready", "Push-to-talk ready", NotificationManager.IMPORTANCE_MIN));
         Notification n = new Notification.Builder(this, "ready").setSmallIcon(R.drawable.icon)
-                .setContentTitle("Hold the Bixby button to talk").setOngoing(true)
+                .setContentTitle("Hold the Bixby button to talk")
+                .setContentText("Tap for Enter, double tap to switch language").setOngoing(true)
                 .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
                         PendingIntent.FLAG_IMMUTABLE)).build();
         try {
@@ -69,8 +71,47 @@ public class ButtonService extends AccessibilityService {
         return START_NOT_STICKY;
     }
 
+    // Hold: talk. Tap: Enter. Double tap: switch language. Main thread only.
+    private static final int DOUBLE_TAP_MS = 350;
+    private boolean pressed, tapPending;
+    private long pressedAt;
+    private final Runnable singleTap = () -> { tapPending = false; Walkie.get(this).enter(); };
+    // A tap followed by a hold is Enter, then speech.
+    private final Runnable nowHolding = () -> { if (tapPending) { tapPending = false; Walkie.get(this).enter(); } };
+
     private void press(boolean down) {
-        if (down) Walkie.get(this).start(); else Walkie.get(this).stop();
+        if (down == pressed) return;
+        pressed = down;
+        Walkie w = Walkie.get(this);
+        if (down) {
+            pressedAt = SystemClock.uptimeMillis();
+            main.removeCallbacks(singleTap);
+            main.postDelayed(nowHolding, Walkie.HOLD_MS);
+            w.start(); // right away, so no speech is missed while finding out if this is a tap
+            return;
+        }
+        main.removeCallbacks(nowHolding);
+        if (SystemClock.uptimeMillis() - pressedAt >= Walkie.HOLD_MS) {
+            nowHolding.run();
+            w.stop();
+            return;
+        }
+        w.discard();
+        if (tapPending) {
+            tapPending = false;
+            w.toggleLanguage();
+        } else {
+            tapPending = true;
+            main.postDelayed(singleTap, DOUBLE_TAP_MS);
+        }
+    }
+
+    /** The release may never arrive. Send what was said, but never treat it as a tap. */
+    private void lostButton() {
+        main.removeCallbacks(nowHolding);
+        main.removeCallbacks(singleTap);
+        pressed = tapPending = false;
+        Walkie.get(this).stop();
     }
 
     @Override protected boolean onKeyEvent(KeyEvent e) {
@@ -86,7 +127,7 @@ public class ButtonService extends AccessibilityService {
         rootActive = false;
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
-        Walkie.get(this).stop();
+        lostButton();
         Walkie.get(this).changed();
         return false;
     }
