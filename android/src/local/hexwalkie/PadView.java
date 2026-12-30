@@ -3,79 +3,102 @@ package local.hexwalkie;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.Rect;
-import android.util.DisplayMetrics;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
-import java.util.List;
-import java.util.function.Consumer;
 
-/** Sends every finger's place, in real millimetres, and leaves what it means to the PC. */
+/** Sends every finger's place and leaves what it means to the PC, apart from what one thumb needs. */
 final class PadView extends View {
-    private static final float UNITS_PER_MM = 40; // as in touchpad.py
-    private static final int MAX_FINGERS = 5;
-    private static final String[] HELP = {
-            "1 finger", "move · tap to click · tap, then drag",
-            "2 fingers", "scroll · tap for right click · pinch",
-            "3 fingers", "← → slide windows · ↑ ↓ workspaces",
-            "4 fingers", "↑ all workspaces · ↓ all windows"};
-
-    private final Look look;
-    private final Consumer<byte[]> out;
-    private final float perPxX, perPxY;
-    private final Paint back = new Paint(Paint.ANTI_ALIAS_FLAG), dot = new Paint(Paint.ANTI_ALIAS_FLAG),
-            head = new Paint(Paint.ANTI_ALIAS_FLAG), body = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final float[] xs = new float[MAX_FINGERS], ys = new float[MAX_FINGERS];
-    private int fingers;
-    private boolean enabled;
-
-    PadView(Context c, Look look, Consumer<byte[]> out) {
-        super(c);
-        this.look = look;
-        this.out = out;
-        DisplayMetrics m = getResources().getDisplayMetrics();
-        perPxX = 25.4f / m.xdpi * UNITS_PER_MM;
-        perPxY = 25.4f / m.ydpi * UNITS_PER_MM;
-        back.setColor(look.container);
-        head.setColor(look.onSurface);
-        head.setTypeface(Look.weight(700));
-        head.setTextSize(look.dp(15));
-        head.setTextAlign(Paint.Align.CENTER);
-        body.setColor(look.dim);
-        body.setTextSize(look.dp(14));
-        body.setTextAlign(Paint.Align.CENTER);
-        setContentDescription("Touchpad");
+    interface Host {
+        void touches(byte[] frame);
+        void rightClick();
+        void tapped();
+        /** Volume Up is down: the thumb counts as three fingers. */
+        boolean chord();
+        void chordUsed();
     }
 
-    void connected(boolean on) { enabled = on; invalidate(); }
+    private static final int MAX_FINGERS = 5, HOLD_MS = 480, AFTER_TAP_MS = 350;
+    private static final float STILL_MM = 1.5f;
+    private static final String[] HELP = {"Tap to click · hold still for right click", "Tap, then hold and move to drag", "Volume Up + slide to move the windows"};
 
-    @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
-        setSystemGestureExclusionRects(List.of(new Rect(0, 0, r - l, b - t))); // no "back" from the edges here
+    private Host host;
+    private final Finger finger;
+    private final Look look;
+    private final Paint back = new Paint(Paint.ANTI_ALIAS_FLAG), dot = new Paint(Paint.ANTI_ALIAS_FLAG), text = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final int[] ids = new int[MAX_FINGERS];
+    private final float[] xs = new float[MAX_FINGERS], ys = new float[MAX_FINGERS], px = new float[MAX_FINGERS], py = new float[MAX_FINGERS];
+    private int fingers;
+    private float downX, downY;
+    private long downAt, tapAt;
+    private boolean still, single, chord, spent;
+    boolean enabled, help;
+    private final Runnable held = () -> {
+        if (!still || !single || chord || spent) return;
+        spent = true; // the rest of this touch means nothing
+        fingers = 0;
+        host.touches(Finger.lifted());
+        host.rightClick();
+        invalidate();
+    };
+
+    PadView(Context c, Look look, Host host) {
+        super(c);
+        this.look = look;
+        this.host = host;
+        finger = new Finger(c);
+        back.setColor(look.container);
+        text.setColor(look.dim);
+        text.setTextSize(look.dp(13));
+        text.setTextAlign(Paint.Align.CENTER);
+        setContentDescription("Touchpad");
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
         int action = e.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN) requestUnbufferedDispatch(InputDevice.SOURCE_TOUCHSCREEN); // less lag
+        if (action == MotionEvent.ACTION_DOWN) {
+            requestUnbufferedDispatch(InputDevice.SOURCE_TOUCHSCREEN); // less lag
+            downX = e.getX();
+            downY = e.getY();
+            downAt = e.getEventTime();
+            still = single = true;
+            spent = false;
+            chord = host.chord();
+            removeCallbacks(held);
+            // Right after a tap, holding means the start of a drag.
+            if (!chord && downAt - tapAt > AFTER_TAP_MS) postDelayed(held, HOLD_MS);
+        }
+        if (action == MotionEvent.ACTION_POINTER_DOWN) single = false;
         boolean none = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL;
-        int lifted = action == MotionEvent.ACTION_POINTER_UP ? e.getActionIndex() : -1;
-        byte[] m = new byte[2 + 5 * MAX_FINGERS];
-        int n = 0;
+        float dx = (e.getX() - downX) * finger.mmX, dy = (e.getY() - downY) * finger.mmY;
+        if (e.getPointerCount() == 1 && Math.hypot(dx, dy) > STILL_MM) still = false;
+        if (none) {
+            removeCallbacks(held);
+            if (!spent && still && e.getEventTime() - downAt < 200) { tapAt = e.getEventTime(); host.tapped(); }
+        }
+        if (spent) return true;
+        if (chord) {
+            if (!still) host.chordUsed();
+            fingers = none ? 0 : 1;
+            px[0] = e.getX();
+            py[0] = e.getY();
+            if (none) host.touches(Finger.lifted());
+            else if (!still) host.touches(Finger.together(3, dx, dy)); // a still touch would be a three-finger tap
+            invalidate();
+            return true;
+        }
+        int lifted = action == MotionEvent.ACTION_POINTER_UP ? e.getActionIndex() : -1, n = 0;
         for (int i = 0; !none && i < e.getPointerCount(); i++) {
             if (i == lifted || e.getPointerId(i) >= MAX_FINGERS) continue;
-            xs[n] = e.getX(i);
-            ys[n] = e.getY(i);
-            int x = Math.max(0, Math.round(xs[n] * perPxX)), y = Math.max(0, Math.round(ys[n] * perPxY)), at = 2 + 5 * n++;
-            m[at] = (byte) e.getPointerId(i);
-            m[at + 1] = (byte) (x >> 8);
-            m[at + 2] = (byte) x;
-            m[at + 3] = (byte) (y >> 8);
-            m[at + 4] = (byte) y;
+            ids[n] = e.getPointerId(i);
+            px[n] = e.getX(i);
+            py[n] = e.getY(i);
+            xs[n] = px[n] * finger.mmX;
+            ys[n] = py[n] * finger.mmY;
+            n++;
         }
         fingers = n;
-        m[0] = 'T';
-        m[1] = (byte) n;
-        out.accept(java.util.Arrays.copyOf(m, 2 + 5 * n));
+        host.touches(Finger.frame(n, ids, xs, ys));
         invalidate();
         return true;
     }
@@ -83,15 +106,9 @@ final class PadView extends View {
     @Override protected void onDraw(Canvas c) {
         float r = look.dp(32), cx = getWidth() / 2f;
         c.drawRoundRect(0, 0, getWidth(), getHeight(), r, r, back);
-        if (!enabled) return;
-        if (fingers == 0) {
-            float step = look.dp(56), y = getHeight() / 2f - step * 1.5f;
-            for (int i = 0; i < HELP.length; i += 2, y += step) {
-                c.drawText(HELP[i], cx, y, head);
-                c.drawText(HELP[i + 1], cx, y + look.dp(20), body);
-            }
-        }
-        dot.setColor(fingers >= 3 ? look.tertiary : fingers == 2 ? look.secondaryBox : look.primary);
-        for (int i = 0; i < fingers; i++) c.drawCircle(xs[i], ys[i], look.dp(30), dot);
+        if (help && enabled && fingers == 0)
+            for (int i = 0; i < HELP.length; i++) c.drawText(HELP[i], cx, getHeight() / 2f + look.dp(24) * (i - 1), text);
+        dot.setColor(chord || fingers >= 3 ? look.tertiary : fingers == 2 ? look.secondaryBox : look.primary);
+        for (int i = 0; i < fingers; i++) c.drawCircle(px[i], py[i], look.dp(28), dot);
     }
 }

@@ -23,7 +23,7 @@ CASES = [
     ("window nine", "zen", "!"),
     ("move window left", "zen", "Move window left"), ("full screen", "zen", "Toggle full screen"),
     ("maximize", "zen", "Toggle maximize"), ("make it wider", "zen", "Make window wider"),
-    ("overview", "zen", "Toggle overview"), ("center the window", "zen", "Center window"),
+    ("overview", "zen", "Toggle overview"), ("show all windows", "zen", "Toggle all windows"), ("center the window", "zen", "Center window"),
     ("next workspace", "zen", "next workspace"), ("workspace two", "zen", "Workspace 2"),
     ("go to workspace one", "zen", "Workspace 1"), ("workspace nine", "zen", "!"),
     ("move window to workspace two", "zen", "Move window to workspace 2"), ("last workspace", "zen", "Last workspace"),
@@ -52,6 +52,12 @@ CASES = [
     ("lock the screen", "zen", "?Lock the PC (unlocking needs the keyboard)"),
     ("find invoice", "zen", "Find “invoice”"), ("search for best pizza in Tel Aviv", "zen", "Searching for “best pizza in Tel Aviv”"),
     ("what can I say", "zen", c.HELP),
+    ("click", "zen", "click"), ("double click", "zen", "Double click"), ("right click this", "zen", "right click"),
+    ("copy this line", "zen", "Copy this line"), ("copy this word", "ghostty", "Copy this word"), ("select this line", "zen", "Select this line"),
+    ("remember this as work mode", "zen", "Remember “work mode”: Zen Browser, T3 Code, Ghostty"),
+    ("remember this as next tab", "zen", "!"), ("save as morning", "zen", "?Replace “morning”: Zen Browser, T3 Code, Ghostty"),
+    ("morning", "zen", "“morning”"), ("start morning", "zen", "“morning”"), ("forget morning", "zen", "?Forget “morning”"),
+    ("forget evening", "zen", "!"), ("good morning everyone", "zen", "!"),
     # Ordinary speech must do nothing.
     ("I think we should close the window before it rains", "zen", "!"), ("so I was going to the store", "zen", "!"),
     ("delete all my files", "zen", "!"), ("thank you", "zen", "!"), ("run rm minus rf", "ghostty", "!"),
@@ -74,6 +80,7 @@ class FakePC(c.PC):
         self._apps = self.installed
 
 
+c.load_mine = lambda: {"morning": ["app:zen", "next tab"]}
 c.workspaces = lambda: (lambda s: (s[0], s))([{"id": str(i), "index": i, "output": "DP-1"} for i in (1, 2)])
 
 

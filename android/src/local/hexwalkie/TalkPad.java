@@ -20,6 +20,7 @@ final class TalkPad extends View {
     private final Walkie w;
     private int state = IDLE, from = IDLE;
     private float blend = 1, loud, angle;
+    private final float size;
     private long last;
     private String label = "";
     private ValueAnimator anim;
@@ -28,7 +29,7 @@ final class TalkPad extends View {
         super(c);
         this.w = w;
         ink.setTextAlign(Paint.Align.CENTER);
-        ink.setTextSize(look.dp(22));
+        size = look.dp(22);
         ink.setTypeface(Look.weight(700));
     }
 
@@ -67,6 +68,7 @@ final class TalkPad extends View {
         }
         path.close();
         canvas.drawPath(path, fill);
+        ink.setTextSize(Math.min(size, max * 0.27f)); // stays inside a small shape
         canvas.drawText(label, cx, cy - (ink.ascent() + ink.descent()) / 2, ink);
         if (moving || loud > 0.01f) postInvalidateOnAnimation(); else last = 0;
     }

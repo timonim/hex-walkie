@@ -124,7 +124,7 @@ final class Walkie {
         wake.acquire(5 * 60_000);
         say(command ? "Listening for a command…" : "Listening…", null);
         languageChecked = false;
-        if (!command) refresh(); // so the listening buzz is right even after a switch on the PC
+        if (!command) { fixUntil = 0; refresh(); }
         new Thread(() -> record(t), "record").start();
         return true;
     }
@@ -249,6 +249,7 @@ final class Walkie {
                 String heard = r.isNull("text") ? null : r.optString("text");
                 if (r.optBoolean("ok")) {
                     buzz(20);
+                    main.post(() -> fixableNow(r));
                     say((autoSend ? "Pasted + sent" : "Pasted") + languageLabel(r.optString("language")) + " in " + r.optInt("elapsed_ms") + " ms", heard);
                 } else {
                     buzzFail();
@@ -315,23 +316,7 @@ final class Walkie {
             try {
                 JSONObject r = call("/api/command", wav, "audio/wav", 20_000, "X-Clip-Id", id); // the id stops it running twice
                 setOnline(true);
-                String heard = r.isNull("heard") ? null : r.optString("heard");
-                if (!r.optBoolean("ok")) {
-                    buzzFail();
-                    say(r.optString("error", "The PC reported a failure"), heard);
-                    return false;
-                }
-                String did = r.optString("did");
-                if (r.isNull("confirm")) { buzz(20); say(did, heard); return true; }
-                buzzAsk();
-                main.post(() -> {
-                    askId = r.optString("confirm");
-                    askLabel = did;
-                    main.removeCallbacks(askExpired);
-                    main.postDelayed(askExpired, r.optInt("seconds", 10) * 1000L);
-                });
-                say(did + "?", heard);
-                return true;
+                return commandReply(r);
             } catch (Unpaired e) {
                 why = e.getMessage();
                 break;
@@ -348,6 +333,68 @@ final class Walkie {
         say(why, null);
         return false;
     }
+
+    /** What the PC did with a command. Any thread. */
+    boolean commandReply(JSONObject r) {
+        String heard = r.isNull("heard") ? null : r.optString("heard"), did = r.optString("did");
+        main.post(() -> { fixUntil = 0; if (heard == null) text = null; fixableNow(r); }); // an older dictation says nothing about this
+        if (!r.optBoolean("ok")) {
+            buzzFail();
+            say(r.optString("error", "The PC reported a failure"), heard);
+            return false;
+        }
+        if (r.isNull("confirm")) { buzz(20); say(did, heard); return true; }
+        buzzAsk();
+        main.post(() -> {
+            askId = r.optString("confirm");
+            askLabel = did;
+            main.removeCallbacks(askExpired);
+            main.postDelayed(askExpired, r.optInt("seconds", 10) * 1000L);
+        });
+        say(did + "?", heard);
+        return true;
+    }
+
+    // ---- changing the last dictation ----
+
+    private static final int FIX_MS = 20_000; // the PC allows a little longer
+    private long fixUntil;
+    /** What the last dictation was taken for. Main thread only, like the rest here. */
+    String fixLanguage;
+
+    boolean canFix() { return SystemClock.elapsedRealtime() < fixUntil; }
+    void cannotFix() { if (fixUntil != 0) { fixUntil = 0; changed(); } }
+    private void fixableNow(JSONObject r) {
+        if (!r.optBoolean("fixable")) return;
+        fixLanguage = r.optString("language");
+        fixUntil = SystemClock.elapsedRealtime() + FIX_MS;
+        changed();
+        main.postDelayed(this::changed, FIX_MS + 50);
+    }
+
+    /** "remove", or "other" to redo the same recording in the other language. */
+    void fix(String action) {
+        fixUntil = 0;
+        say("other".equals(action) ? "Trying the other language…" : "Removing…", null);
+        job(() -> {
+            try {
+                JSONObject r = call("/api/fix", new JSONObject().put("action", action).toString()
+                        .getBytes(StandardCharsets.UTF_8), "application/json", 60_000);
+                boolean ok = r.optBoolean("ok");
+                if (ok) buzz(20); else buzzFail();
+                main.post(() -> {
+                    if (ok) text = r.isNull("text") ? null : r.optString("text"); // removed text is no longer there to show
+                    fixableNow(r);
+                });
+                say(ok ? r.optString("did") : r.optString("error", "The PC reported a failure"), null);
+            } catch (Exception e) {
+                buzzFail();
+                say(e instanceof Unpaired ? e.getMessage() : "No answer from the PC. Check the text there", null);
+            }
+        });
+    }
+
+    void tell(String s) { buzzFail(); say(s, null); }
 
     void confirm() { answer(false); }
     void cancelAsk() { answer(true); }
@@ -462,6 +509,7 @@ final class Walkie {
 
     /** Enter from the button. Skipped if the dictation it was meant to send never got pasted. */
     void enter() {
+        fixUntil = 0;
         boolean afterClip = sending > 0;
         job(() -> {
             if (afterClip && lastClipFailed) {
@@ -473,7 +521,9 @@ final class Walkie {
         });
     }
 
-    void key(String action, String done) { job(() -> sendKey(action, done)); }
+    void key(String action, String done) {
+        fixUntil = 0;
+        job(() -> sendKey(action, done)); }
 
     private void sendKey(String action, String done) {
         try {
@@ -592,6 +642,13 @@ final class Walkie {
     private void buzzAuto() { vibrate(VibrationEffect.createWaveform(new long[] {0, 60, 90, 300}, -1)); } // short, long
     private void buzzEnglish() { buzz(300); } // one long
     private void buzzHebrew() { vibrate(VibrationEffect.createWaveform(new long[] {0, 50, 70, 50, 70, 50}, -1)); } // three quick
+    /** For the window bar and the pad, to be told apart without looking. */
+    void feel(int what) {
+        if (what == WindowBar.TICK) vibrate(VibrationEffect.createOneShot(12, 120));
+        else if (what == WindowBar.END) buzz(70);
+        else if (what == WindowBar.SPACE) vibrate(VibrationEffect.createWaveform(new long[] {0, 18, 60, 18}, -1));
+        else buzz(35);
+    }
     private void vibrate(VibrationEffect e) {
         app.getSystemService(Vibrator.class).vibrate(e,
                 VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ACCESSIBILITY));

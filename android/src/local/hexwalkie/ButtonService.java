@@ -20,7 +20,7 @@ import android.view.accessibility.AccessibilityEvent;
 
 /** Push-to-talk: the Bixby button ("Assist" on LineageOS) dictates, Volume Down gives commands. */
 public class ButtonService extends AccessibilityService {
-    static final int BIXBY_SCAN_CODE = 703, VOLUME_DOWN_SCAN_CODE = 114;
+    static final int BIXBY_SCAN_CODE = 703, VOLUME_DOWN_SCAN_CODE = 114, VOLUME_UP_SCAN_CODE = 115;
     static volatile boolean running;
     /** Reading the button through root, so it works with the screen off. */
     static volatile boolean rootActive;
@@ -38,7 +38,7 @@ public class ButtonService extends AccessibilityService {
         running = true;
         root = new RootButton(new RootButton.Listener() {
             @Override public void onButton(int code, boolean down) {
-                main.post(() -> { if (code == BIXBY_SCAN_CODE) press(down); else volumeDown(down); });
+                main.post(() -> { if (code == BIXBY_SCAN_CODE) press(down); else if (code == VOLUME_UP_SCAN_CODE) volumeUp(down); else volumeDown(down); });
             }
             @Override public void onActive(boolean active) {
                 main.post(() -> {
@@ -63,8 +63,8 @@ public class ButtonService extends AccessibilityService {
                 new NotificationChannel("ready", "Push-to-talk ready", NotificationManager.IMPORTANCE_MIN));
         Notification n = new Notification.Builder(this, "ready").setSmallIcon(R.drawable.icon)
                 .setContentTitle("Hold Bixby to dictate, Volume Down for commands")
-                .setContentText("Bixby: tap for Enter, double tap for language").setOngoing(true)
-                .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
+                .setContentText("Bixby: tap for Enter, twice for language, three times for the touchpad").setOngoing(true)
+                .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, TouchActivity.class),
                         PendingIntent.FLAG_IMMUTABLE)).build();
         try {
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
@@ -74,13 +74,18 @@ public class ButtonService extends AccessibilityService {
         return START_NOT_STICKY;
     }
 
-    // Hold: talk. Tap: Enter. Double tap: switch language. Main thread only.
+    // Hold: talk. Tap: Enter. Double tap: switch language. Triple tap: open the touchpad. Main thread only.
     private static final int DOUBLE_TAP_MS = 350;
-    private boolean pressed, tapPending, talking;
+    private boolean pressed, talking;
+    private int taps;
     private long pressedAt;
-    private final Runnable singleTap = () -> { tapPending = false; Walkie.get(this).enter(); };
-    // A tap followed by a hold is Enter, then speech.
-    private final Runnable nowHolding = () -> { if (tapPending) { tapPending = false; Walkie.get(this).enter(); } };
+    /** Also when a hold follows: a tap and then speech is Enter, then speech. */
+    private final Runnable tapsDone = () -> {
+        int n = taps;
+        taps = 0;
+        if (n == 1) Walkie.get(this).enter();
+        else if (n == 2) Walkie.get(this).toggleLanguage();
+    };
 
     private void press(boolean down) {
         if (down == pressed) return;
@@ -90,24 +95,24 @@ public class ButtonService extends AccessibilityService {
             talking = w.start(false); // right away, so no speech is missed while finding out if this is a tap
             if (!talking) return;
             pressedAt = SystemClock.uptimeMillis();
-            main.removeCallbacks(singleTap);
-            main.postDelayed(nowHolding, Walkie.HOLD_MS);
+            main.removeCallbacks(tapsDone);
+            main.postDelayed(tapsDone, Walkie.HOLD_MS);
             return;
         }
         if (!talking) return; // a command was being recorded, or the mic isn't allowed
-        main.removeCallbacks(nowHolding);
+        main.removeCallbacks(tapsDone);
         if (SystemClock.uptimeMillis() - pressedAt >= Walkie.HOLD_MS) {
-            nowHolding.run();
+            tapsDone.run();
             w.stop();
             return;
         }
         w.discard();
-        if (tapPending) {
-            tapPending = false;
-            w.toggleLanguage();
+        if (++taps < 3) {
+            main.postDelayed(tapsDone, DOUBLE_TAP_MS);
         } else {
-            tapPending = true;
-            main.postDelayed(singleTap, DOUBLE_TAP_MS);
+            taps = 0;
+            w.feel(WindowBar.HOLD);
+            startActivity(new Intent(this, TouchActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         }
     }
 
@@ -135,13 +140,29 @@ public class ButtonService extends AccessibilityService {
         commanding = false;
     }
 
+    // On the touchpad screen only: held, the thumb slides the PC's windows. A tap still raises the volume.
+    private boolean upPressed, upTaken;
+    private long upAt;
+
+    private void volumeUp(boolean down) {
+        if (down == upPressed) return;
+        upPressed = down;
+        TouchActivity pad = TouchActivity.front;
+        if (down) upAt = SystemClock.uptimeMillis();
+        boolean used = pad != null && pad.chord(down);
+        if (!down && upTaken && !used && SystemClock.uptimeMillis() - upAt < 500)
+            getSystemService(AudioManager.class).adjustSuggestedStreamVolume(
+                    AudioManager.ADJUST_RAISE, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI);
+    }
+
     private boolean inCall() { return getSystemService(AudioManager.class).getMode() != AudioManager.MODE_NORMAL; }
 
     /** The release may never arrive. Send what was said, but never treat it as a tap. */
     private void lostButton() {
-        main.removeCallbacks(nowHolding);
-        main.removeCallbacks(singleTap);
-        pressed = tapPending = talking = volumePressed = commanding = false;
+        main.removeCallbacks(tapsDone);
+        taps = 0;
+        if (TouchActivity.front != null) TouchActivity.front.chord(false);
+        pressed = upPressed = talking = volumePressed = commanding = false;
         Walkie.get(this).stop();
     }
 
@@ -151,6 +172,13 @@ public class ButtonService extends AccessibilityService {
             if (e.getRepeatCount() == 0 && down) volumeTaken = !inCall(); // in a call it stays a volume button
             boolean taken = volumeTaken;
             if (!rootActive && taken && e.getRepeatCount() == 0) volumeDown(down);
+            return taken;
+        }
+        if (e.getScanCode() == VOLUME_UP_SCAN_CODE) {
+            boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+            if (down && e.getRepeatCount() == 0) upTaken = TouchActivity.front != null && !inCall();
+            boolean taken = upTaken;
+            if (!rootActive && taken && e.getRepeatCount() == 0) volumeUp(down);
             return taken;
         }
         if (e.getScanCode() != BIXBY_SCAN_CODE) return false;

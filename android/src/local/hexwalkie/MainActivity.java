@@ -17,9 +17,10 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
-/** Status and controls. Without root it keeps the screen on, which the buttons then need. */
+/** Settings and the less used controls, and talking without the side buttons. */
 public class MainActivity extends Activity {
     private static final String[] MODES = {"auto", "en", "he"}, MODE_NAMES = {"Auto", "English", "עברית"};
 
@@ -29,6 +30,7 @@ public class MainActivity extends Activity {
     private final Look.Button[] modes = new Look.Button[3];
     private Look.Button enable, retry, command, auto, confirm;
     private LinearLayout ask, act;
+    private TextView speedLabel;
     private TalkPad pad;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable onChange = this::render;
@@ -52,7 +54,7 @@ public class MainActivity extends Activity {
 
         LinearLayout top = row();
         top.addView(look.label(24, 700, look.onSurface));
-        ((TextView) top.getChildAt(0)).setText("Hex Walkie");
+        ((TextView) top.getChildAt(0)).setText("More");
         pc = look.label(14, 600, look.dim);
         pc.setGravity(Gravity.END);
         top.addView(pc, new LinearLayout.LayoutParams(0, -2, 1));
@@ -115,7 +117,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams no = new LinearLayout.LayoutParams(0, -1, 1);
         no.leftMargin = dp(4);
         ask.addView(look.new Button("Cancel", 15).corners(8, 36).colors(look.high, look.onSurface).tap(() -> w.cancelAsk()), no);
-        root.addView(ask, below(10, 72));
+        root.addView(ask, below(10, 60));
 
         command = look.new Button("Hold for command", 16).corners(36, 8);
         Look.hold(command, new Look.Hold() {
@@ -127,9 +129,30 @@ public class MainActivity extends Activity {
         act.addView(command, new LinearLayout.LayoutParams(0, -1, 5));
         LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, -1, 3);
         right.leftMargin = dp(4);
-        act.addView(look.new Button("Touchpad", 16).corners(8, 36).colors(look.secondaryBox, look.onSecondaryBox)
-                .tap(() -> startActivity(new Intent(this, TouchActivity.class))), right);
-        root.addView(act, below(10, 72));
+        act.addView(look.new Button("‹ Touchpad", 16).corners(8, 36).colors(look.secondaryBox, look.onSecondaryBox)
+                .tap(this::finish), right);
+        root.addView(act, below(10, 60));
+
+        LinearLayout setup = row();
+        join(setup, plain("Fit to my thumb").tap(() -> { startActivity(new Intent(this, TouchActivity.class).putExtra(TouchActivity.FIT, true)); finish(); }), 0, 2);
+        join(setup, plain("All gestures").tap(this::gestures), 1, 2);
+        root.addView(setup, below(10, 48));
+        speedLabel = look.label(13, 500, look.dim);
+        root.addView(speedLabel, below(10, -2));
+        SeekBar speed = new SeekBar(this);
+        speed.setMax(200);
+        speed.setProgress(100 + w.prefs.getInt("speed", 0));
+        speed.setProgressTintList(android.content.res.ColorStateList.valueOf(look.primary));
+        speed.setThumbTintList(android.content.res.ColorStateList.valueOf(look.primary));
+        speed.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int v, boolean user) {
+                if (user) { w.prefs.edit().putInt("speed", v - 100).apply(); showSpeed(); }
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {}
+        });
+        root.addView(speed, below(2, 36));
+        showSpeed();
 
         LinearLayout keys = row();
         Look.Button enter = look.new Button("Enter", 15).colors(look.primary, look.onPrimary).tap(() -> w.enter());
@@ -202,6 +225,22 @@ public class MainActivity extends Activity {
         boolean on = w.prefs.getBoolean("autoSend", false);
         auto.setText(on ? "Auto-Enter on" : "Auto-Enter off");
         auto.colors(on ? look.secondaryBox : look.high, on ? look.onSecondaryBox : look.onSurface).selected(on);
+    }
+
+    private void showSpeed() {
+        int v = w.prefs.getInt("speed", 0);
+        speedLabel.setText("Pointer speed: " + (!w.prefs.contains("speed") ? "as set on the PC" : v == 0 ? "normal" : (v > 0 ? "+" : "") + v));
+    }
+
+    private void gestures() {
+        new AlertDialog.Builder(this).setTitle("All gestures").setPositiveButton("Close", null).setMessage(
+                "PAD\nTap: click\nHold still: right click\nTap, then hold and move: drag. You can lift your thumb briefly to move it back.\n"
+                + "Hold Volume Up and slide: move the windows, or up and down for workspaces\nTwo to four fingers: as on a laptop\n\n"
+                + "SIDE STRIP\nSlide to scroll, flick to keep going\n\n"
+                + "WINDOW BAR\nSlide: walk through the windows\nTap: go to that one\nFlick up or down: next or previous workspace\nHold: see all windows\n\n"
+                + "SIDE BUTTONS\nBixby: hold to dictate, tap for Enter, twice for language, three times to open the touchpad\n"
+                + "Volume Down: hold for a command, tap to confirm one\n\n"
+                + "SAY\n“Scratch that”, “other language”, “click”, “copy this line”, “remember this as work mode”, “what can I say”").show();
     }
 
     // ---- layout helpers ----

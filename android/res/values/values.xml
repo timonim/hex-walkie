@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="service_description">Hold the Bixby button to dictate to your PC, tap it for Enter, or double tap it to switch language. Hold Volume Down to give a command; a tap still lowers the volume. Only those buttons are used, and screen content is never read.</string>
+    <string name="service_description">Hold the Bixby button to dictate to your PC, tap it for Enter, twice to switch language, or three times to open the touchpad. Hold Volume Down to give a command; a tap still lowers the volume. On the touchpad screen, hold Volume Up to slide the windows. Only those buttons are used, and screen content is never read.</string>
     <style name="App" parent="@android:style/Theme.DeviceDefault.DayNight">
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowActionBar">false</item>

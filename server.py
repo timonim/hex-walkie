@@ -273,12 +273,20 @@ def focused_app():
     return line.lstrip("* ").split("\t")[0].strip().lower()
 
 
+def focused_window():
+    """Id of the focused window, or None if there is none or it can't be told."""
+    try:
+        return next((w["id"] for w in json.loads(run_cmd(["umbriel", "windows", "--json"], timeout=2).stdout) if w.get("focused")), None)
+    except (subprocess.TimeoutExpired, OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 JOIN_SECONDS = 60
 last_paste = None  # (app id, time) while the cursor is probably still right after our text
 
 
 def paste_text(text: str, auto_send: bool = False):
-    """Callers hold WALKIE.lock."""
+    """Callers hold WALKIE.lock. Returns the text as pasted, with any space before it."""
     global last_paste
     app = focused_app()
     follows = last_paste and app and last_paste[0] == app and time.monotonic() - last_paste[1] < JOIN_SECONDS
@@ -305,6 +313,7 @@ def paste_text(text: str, auto_send: bool = False):
     finally:
         # Restored in the background so the phone gets its answer right away.
         threading.Thread(target=restore_clipboard, args=(previous,), daemon=True).start()
+    return text
 
 
 def restore_clipboard(previous):
@@ -329,6 +338,9 @@ KEY_ACTIONS = {
 CONFIRM_SECONDS = 10
 YES = {"yes", "yeah", "yep", "confirm", "do it", "sure", "yes do it"}
 NO = {"no", "nope", "cancel", "never mind", "nevermind", "don't", "stop"}
+SCRATCH = {"scratch that", "scratch it", "remove that", "delete that", "take that back"}
+OTHER_LANGUAGE = {"other language", "in other language", "try other language", "wrong language"}
+FIX_SECONDS = 60
 AGAIN = {"again", "repeat", "repeat that", "do it again", "do that again", "once more", "1 more time"}
 
 
@@ -362,6 +374,7 @@ class Walkie:
         self.done = collections.OrderedDict()  # clip id -> reply, so a retry never pastes twice
         self.pending = None  # (id, action, deadline) of a command waiting for its confirmation
         self.last_command = None  # what "again" repeats
+        self.fixable = None  # the dictation that can still be taken back
         self.notifier = Notifier()
 
     def remember(self, clip_id, reply):
@@ -380,13 +393,71 @@ class Walkie:
             text = process_text(raw)
             self.last_text = text
             reply = {"ok": True, "text": text, "auto_send": auto_send}
+            self.fixable = None
             try:
-                paste_text(text, auto_send)
+                pasted = paste_text(text, auto_send)
+                if not auto_send:
+                    self.fixable = {"body": body, "ctype": ctype, "pasted": pasted, "language": language,
+                                    "window": focused_window(), "until": time.monotonic() + FIX_SECONDS}
+                    reply["fixable"] = True
             except (WalkieError, subprocess.TimeoutExpired) as e:
                 reply = {"ok": False, "text": text, "error": f"Heard you, but not pasted: {e}"}
             reply["language"] = language
             reply["elapsed_ms"] = int((time.monotonic() - t0) * 1000)
             return self.remember(clip_id, reply)
+
+    def moved_on(self):
+        """A key was pressed, so the cursor may no longer be right after the dictation."""
+        global last_paste
+        self.fixable = last_paste = None
+
+    def fix(self, action):
+        with self.lock:
+            return self.fix_last(action)
+
+    def fix_last(self, action):
+        """Takes the last dictation back; "other" then pastes the same recording in the other language."""
+        global last_paste
+        if action not in ("remove", "other"):
+            raise WalkieError("Bad request")
+        f = self.fixable
+        if not f or time.monotonic() > f["until"]:
+            raise WalkieError("The last dictation can't be changed any more")
+        window = focused_window()
+        if not window or window != f["window"]:
+            raise WalkieError("Go back to the window you dictated into first")
+        text = language = None
+        if action == "other":  # first, so a failure leaves the text alone
+            language = "en" if f["language"] == "he" else "he"
+            text = process_text(transcribe(f["body"], f["ctype"], language)[0])
+        self.fixable = last_paste = None
+        if any(t in (focused_app() or "") for t in TERMINALS):
+            presses = ["-k", "BackSpace"] * len(f["pasted"])
+        else:
+            presses = ["-M", "ctrl", "-k", "z", "-m", "ctrl"]  # unlike deleting, this can itself be undone
+        run_checked(["wtype", *presses], "Removing the text", timeout=15)
+        if action == "remove":
+            return {"ok": True, "did": "Removed"}
+        time.sleep(0.15)
+        self.last_text = text
+        try:
+            pasted = paste_text(" " + text if f["pasted"].startswith(" ") else text)
+        except (WalkieError, subprocess.TimeoutExpired) as e:
+            return {"ok": False, "text": text, "error": f"Removed the old text, but the new one wasn't pasted: {e}"}
+        self.fixable = dict(f, pasted=pasted, language=language, until=time.monotonic() + FIX_SECONDS)
+        return {"ok": True, "did": "Redone in " + MODE_NAMES[language], "text": text, "language": language, "fixable": True}
+
+    def do(self, text):
+        """A command from a key on the phone rather than from speech."""
+        with self.lock:
+            try:
+                return self.obey(text, quiet=True)
+            except (WalkieError, commands.Refused) as e:
+                self.pending = None
+                return {"ok": False, "error": str(e)}
+            except Exception as e:
+                print(f"[hex-walkie] {type(e).__name__}: {e}", flush=True)
+                return {"ok": False, "error": f"Server error: {e}"}
 
     def command(self, body, ctype, clip_id):
         with self.lock:
@@ -407,7 +478,7 @@ class Walkie:
             print(f"[hex-walkie] command {'ok' if reply['ok'] else 'refused'} in {reply['elapsed_ms']} ms", flush=True)
             return self.remember(clip_id, reply)
 
-    def obey(self, heard):
+    def obey(self, heard, quiet=False):
         said = commands.normalize(heard)
         pending, self.pending = self.pending, None  # any other command drops the question
         if pending and time.monotonic() < pending[2]:
@@ -420,24 +491,28 @@ class Walkie:
             if not self.last_command:
                 raise WalkieError("No command to repeat")
             heard = self.last_command
+        if said in SCRATCH or said in OTHER_LANGUAGE:
+            reply = self.fix_last("remove" if said in SCRATCH else "other")
+            self.notifier.show(reply.get("did") or reply["error"])
+            return reply
         action = commands.understand(commands.PC(TERMINALS), heard)
         if action.confirm:
             token = secrets.token_hex(8)
             self.pending = (token, action, time.monotonic() + CONFIRM_SECONDS)
             self.notifier.show(action.label + "?", "Tap Volume Down or say yes", CONFIRM_SECONDS * 1000)
             return {"ok": True, "confirm": token, "seconds": CONFIRM_SECONDS, "did": action.label}
-        reply = self.run(action)
+        reply = self.run(action, quiet)
         self.last_command = heard if action.repeat else None
         return reply
 
-    def run(self, action):
-        global last_paste
-        last_paste = None  # the cursor may be anywhere now
+    def run(self, action, quiet=False):
+        self.moved_on()  # the cursor may be anywhere now
         try:
             did = action.run() or action.label
         except commands.Refused as e:
             raise WalkieError(str(e))  # it had started, so no longer a plain refusal
-        self.notifier.show(did, ms=15000 if did == commands.HELP else 2500)
+        if not quiet:
+            self.notifier.show(did, ms=15000 if did == commands.HELP else 2500)
         return {"ok": True, "did": did}
 
     def confirm(self, token, cancel=False):
@@ -453,10 +528,9 @@ class Walkie:
             return self.run(pending[1])
 
     def key(self, action):
-        global last_paste
         with self.lock:
             if action != "paste-last":
-                last_paste = None  # Enter, Undo and Clear all move away from our text
+                self.moved_on()  # Enter, Undo and Clear all move away from our text
             if action == "paste-last":
                 if not self.last_text:
                     raise WalkieError("Nothing dictated from the phone yet")
@@ -569,7 +643,7 @@ class WalkieHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Upgrade", "hex-walkie")
         self.send_header("Connection", "Upgrade")
         self.end_headers()
-        live.Live(TOUCHPAD, self.rfile, self.wfile).run()
+        live.Live(TOUCHPAD, self.rfile, self.wfile, TERMINALS, WALKIE.moved_on, WALKIE.do).run()
 
     def route(self, body):
         if self.path == "/api/transcribe":
@@ -595,6 +669,12 @@ class WalkieHandler(http.server.BaseHTTPRequestHandler):
             return WALKIE.confirm(token, cancel)
         if self.path == "/api/toggle-lang":
             return WALKIE.toggle()
+        if self.path == "/api/fix":
+            try:
+                action = json.loads(body).get("action", "")
+            except (ValueError, AttributeError):
+                raise WalkieError("Bad request")
+            return WALKIE.fix(action)
         if self.path == "/api/mode":
             try:
                 mode = str(json.loads(body).get("mode", ""))

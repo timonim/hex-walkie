@@ -3,6 +3,7 @@
 It is a real multi-touch touchpad to the PC, so tapping, scrolling and the compositor's own three- and four-finger
 gestures come from libinput and Umbriel, not from here. Needs write access to /dev/uinput.
 """
+import math
 import os
 import threading
 import time
@@ -16,6 +17,7 @@ SLOTS = 5
 # Wi-Fi delivers touches in bursts. Several moves within a millisecond look like an impossibly fast finger, which
 # libinput throws away, so moves are written at least this far apart and only the latest one counts.
 GAP = 0.007
+FASTEST = 500 * UNITS  # per second, for the same reason: a quicker finger is followed at this speed
 TOOLS = (e.BTN_TOOL_FINGER, e.BTN_TOOL_DOUBLETAP, e.BTN_TOOL_TRIPLETAP, e.BTN_TOOL_QUADTAP, e.BTN_TOOL_QUINTTAP)
 
 # Order is the protocol: TouchActivity.java sends the index.
@@ -91,7 +93,7 @@ class Touchpad:
             now = {s: (min(x, self.max[0]), min(y, self.max[1])) for s, (x, y) in contacts.items() if s < SLOTS}
             self.pending = None
             if time.monotonic() - self.moved_at >= GAP:
-                self._frame(now)
+                self._move(now)
                 return
             if now.keys() != self.touching.keys():  # fingers landing or lifting can't wait, but their moves can
                 self._frame({s: self.touching.get(s, p) for s, p in now.items()})
@@ -109,7 +111,23 @@ class Touchpad:
                     self.wake.wait(left)
                 else:
                     now, self.pending = self.pending, None
-                    self._frame(now)
+                    self._move(now)
+
+    def _move(self, target):
+        """Writes the fingers' new places, or a step towards them if they are too far; the rest follows."""
+        room = FASTEST * min(0.03, time.monotonic() - self.moved_at)
+        now = {}
+        for s, (x, y) in target.items():
+            if s in self.touching:
+                x0, y0 = self.touching[s]
+                far = math.hypot(x - x0, y - y0)
+                if far > room:
+                    x, y = round(x0 + (x - x0) * room / far), round(y0 + (y - y0) * room / far)
+            now[s] = (x, y)
+        self._frame(now)
+        if now != target:
+            self.pending = target
+            self.wake.notify()
 
     def _frame(self, now):
         before = self.touching

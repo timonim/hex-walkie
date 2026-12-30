@@ -1,4 +1,5 @@
-"""A virtual mouse, for scrolling. Needs write access to /dev/uinput (the "input" group)."""
+"""A virtual mouse, for scrolling and clicking. Needs write access to /dev/uinput (the "input" group)."""
+import os
 import threading
 import time
 
@@ -11,7 +12,16 @@ class Pointer:
         self.ui = UInput({
             e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE],
             e.EV_REL: [e.REL_X, e.REL_Y, e.REL_WHEEL, e.REL_HWHEEL, e.REL_WHEEL_HI_RES, e.REL_HWHEEL_HI_RES],
-        }, name="Hex Walkie pointer")
+        }, name="Hex Walkie" + os.environ.get("HEX_WALKIE_DEVICE", "") + " pointer")
+
+    def click(self, button="left", times=1):
+        code = {"left": e.BTN_LEFT, "right": e.BTN_RIGHT, "middle": e.BTN_MIDDLE}[button]
+        with self.lock:
+            for _ in range(times):
+                for value in (1, 0):
+                    self.ui.write(e.EV_KEY, code, value)
+                    self.ui.syn()
+                    time.sleep(0.02)
 
     def scroll(self, notches, horizontal=False):
         """Positive is down or right."""

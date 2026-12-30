@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.hexwalkie"
-    android:versionCode="7" android:versionName="2.1">
+    android:versionCode="8" android:versionName="3.0">
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="36" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -12,14 +12,14 @@
     <!-- debuggable lets install.sh write the pairing file with run-as -->
     <application android:label="Hex Walkie" android:icon="@drawable/icon" android:allowBackup="false"
         android:debuggable="true" android:theme="@style/App" android:usesCleartextTraffic="false">
-        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
+        <activity android:name=".TouchActivity" android:exported="true" android:launchMode="singleTask"
             android:screenOrientation="portrait" android:showWhenLocked="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".TouchActivity" android:exported="false" android:screenOrientation="portrait"
+        <activity android:name=".MainActivity" android:exported="false" android:screenOrientation="portrait"
             android:showWhenLocked="true" />
         <service android:name=".ButtonService" android:exported="true" android:foregroundServiceType="microphone"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">

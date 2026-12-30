@@ -45,7 +45,8 @@ final class RootButton extends Thread {
                 in.readFully(b);
                 ByteBuffer e = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN);
                 int type = e.getShort(16), code = e.getShort(18), value = e.getInt(20);
-                if (type == EV_KEY && value != 2 && (code == ButtonService.BIXBY_SCAN_CODE || code == ButtonService.VOLUME_DOWN_SCAN_CODE))
+                if (type == EV_KEY && value != 2 && (code == ButtonService.BIXBY_SCAN_CODE || code == ButtonService.VOLUME_DOWN_SCAN_CODE
+                        || code == ButtonService.VOLUME_UP_SCAN_CODE))
                     listener.onButton(code, value == 1);
             }
         } catch (IOException e) {

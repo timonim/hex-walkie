@@ -20,17 +20,35 @@ While holding Bixby, the listening buzz gives the mode: short-long = Auto, one p
 After a double tap: short-long = Auto, one long = English, three quick = Hebrew.
 Auto detects the language of each clip (`lid.py`) and treats unsure ones as Hebrew. The mode is separate from the model
 selected in Hex, and the models it uses are set at the top of `server.py`.
-Touchpad screen: libinput and Umbriel interpret the fingers. Two scroll, three slide the window strip (sideways) or switch
-workspace (up/down), four open the overview; change that in Umbriel under `input.touchpad`. The server turns on
-`input.touchpad.natural_scroll` while Umbriel runs, unless the config sets it. Ctrl, Shift, Alt and Super stay down until
-the next key. If the phone goes quiet for 3 seconds, everything is released.
+The app opens on the touchpad screen, made for one thumb: read at the top, touch at the bottom. The first time, sweep the
+thumb in an arc from the side edge to the bottom; the controls follow that arc, on that side (More > Fit to your thumb does it again).
+
+- Pad: touch it as a laptop touchpad. Hold still for a right click; tap, then hold and move, to drag. Two fingers scroll,
+  three slide the window strip (sideways) or switch workspace (up/down), four open the overview. Hold Volume Up and one
+  thumb counts as three.
+- Window bar: tap a window to go there, slide to walk through them, flick up or down for the next or previous workspace,
+  hold for all windows.
+- Rail at the edge: scrolls, and a flick keeps going.
+- Keys follow the focused app (terminal, browser, other). Ctrl, Shift, Alt and Super stay down until the next key.
+- After a dictation, the same keys offer Remove, Send and the other language, for 60 seconds and only in the same window.
+- Moon: dark pad. Triple tap Bixby: opens this screen, also from a dark, locked phone.
+
+Pointing by voice: "click", "double click", "right click", "copy this line". After dictating: "scratch that", "other language".
+"Remember this as work mode" saves the apps on this workspace as a command and "forget work mode" drops it. They are in
+`my-commands.json`; a step is `app:` with a desktop file id, or anything you could say.
+
+The app needs no PIN: it shows over the lock screen, so whoever holds the phone controls the PC.
+
+libinput and Umbriel interpret the fingers. The server sets `natural_scroll`, `drag_lock` and, from the speed slider,
+`sensitivity` under `input.touchpad`. That lasts until Umbriel restarts, and the first two are left alone if the config sets
+them. If the phone goes quiet for 3 seconds, everything is released.
 
 Working with the screen off needs root; a LineageOS update can remove it.
 
 Dictations go through Hex's own clean-up, which needs `hex settings set labs.api_processing true`. If Hex can't do it,
 the raw text is pasted with only the word replacements, and the reason is in `journalctl --user -u hex-walkie`.
 
-Not in git (see `.gitignore`), so back these up separately if they matter: `token`, `key.pem`, `cert.pem` and
+Not in git (see `.gitignore`), so back these up separately if they matter: `my-commands.json`, `token`, `key.pem`, `cert.pem` and
 `android/signing.jks`. The server creates a new `token` if it is missing; the phone must then be paired again.
 
 `toolchain/` holds what `build.sh` needs: `jdk/` (Temurin 21), `platform/android-36/` (platform-36_r02.zip) and

@@ -25,6 +25,7 @@ final class Live {
         void onConnection(boolean connected, String problem);
         /** The windows on the PC's current workspace, or null if unknown. */
         void onStrip(JSONObject strip);
+        void onReply(JSONObject reply);
         void onError(String message);
     }
 
@@ -50,12 +51,17 @@ final class Live {
     void send(byte[] message) { if (connected) queue.add(message); }
     void key(int index, boolean down) { send(new byte[] {'K', (byte) index, (byte) (down ? 1 : 0)}); }
     void workspace(int index) { send(new byte[] {'W', (byte) index}); }
-    void focus(String window) {
-        byte[] id = window.getBytes(StandardCharsets.US_ASCII), m = new byte[id.length + 2];
-        m[0] = 'F';
+    void speed(int percent) { send(new byte[] {'S', (byte) percent}); }
+    void focus(String window) { send(text('F', window)); }
+    /** Does what saying it would do. */
+    void command(String text) { send(text('C', text)); }
+
+    private static byte[] text(char kind, String s) {
+        byte[] id = s.getBytes(StandardCharsets.UTF_8), m = new byte[id.length + 2];
+        m[0] = (byte) kind;
         m[1] = (byte) id.length;
         System.arraycopy(id, 0, m, 2, id.length);
-        send(m);
+        return m;
     }
 
     private void run() {
@@ -109,6 +115,7 @@ final class Live {
     private void receive(String text) throws JSONException {
         JSONObject m = new JSONObject(text);
         if (m.has("strip")) { JSONObject strip = m.optJSONObject("strip"); main.post(() -> { if (!closed) listener.onStrip(strip); }); }
+        if (m.has("reply")) { JSONObject r = m.optJSONObject("reply"); main.post(() -> { if (!closed && r != null) listener.onReply(r); }); }
         if (m.has("error")) { String e = m.optString("error"); main.post(() -> { if (!closed) listener.onError(e); }); }
     }
 

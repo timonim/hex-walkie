@@ -39,10 +39,14 @@ SITES = {
     "whatsapp": "https://web.whatsapp.com", "chatgpt": "https://chatgpt.com", "chat gpt": "https://chatgpt.com",
 }
 
+# Your own commands: {"work mode": ["app:zen", "app:com.mitchellh.ghostty", "scroll down"]}. A step is an app to go to
+# or open, or anything you could say.
+MINE = Path(__file__).resolve().parent / "my-commands.json"
+
 HELP = ("open Zen · go to terminal · close window · next workspace · workspace 2 · window left · full screen · "
         "scroll down · scroll to top · new tab · close tab · tab 3 · go back · refresh · copy · paste · undo · "
         "enter · escape · down 3 · press control L · find … · search for … · volume 30 · mute · pause · "
-        "next song · screenshot · again")
+        "next song · screenshot · click · copy this line · scratch that · remember this as work mode · again")
 
 
 class Refused(Exception):
@@ -477,6 +481,119 @@ def find(pc, words):
     return Action(f"Find “{words}”", run, repeat=False)
 
 
+def click(button="left", times=1, then=None, label=None):
+    if not POINTER:
+        raise Refused(f"Clicking is off: {POINTER_ERROR}")
+
+    def run():
+        POINTER.click(button, times)
+        if then:
+            time.sleep(0.12)
+            then()
+    return Action(label or {2: "Double ", 3: "Triple "}.get(times, "") + (f"{button} click" if button != "left" else "click"), run)
+
+
+def copy_here(pc, what):
+    """Selects what is under the pointer and copies it."""
+    copy = keys("ctrl+shift+c" if pc.is_terminal() else "ctrl+c")
+    return click(times=2 if what == "word" else 3, then=copy, label=f"Copy this {what}")
+
+
+# ---- your own commands ----
+
+def load_mine():
+    try:
+        mine = json.loads(MINE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        raise Refused(f"Can't read {MINE.name}: {e}")
+    if not isinstance(mine, dict) or not all(isinstance(v, list) and all(isinstance(x, str) for x in v) for v in mine.values()):
+        raise Refused(f"{MINE.name} isn't in the right form")
+    return {normalize(k): v for k, v in mine.items()}
+
+
+def store_mine(mine):
+    tmp = MINE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(mine, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(MINE)
+
+
+def remember(pc, name):
+    """Saves the apps on this workspace, left to right, under a name."""
+    if match_rules(pc, name) or name in KEY_NAMES or closest(name):
+        raise Refused(f"“{name}” is already a command")
+    space = pc.need_window().get("workspace")
+    here = [w for w in pc.windows if w.get("workspace") == space and not w.get("minimized") and not w.get("scratchpad")]
+    here.sort(key=lambda w: (w.get("column", 0), w.get("row", 0)))
+    apps = list(dict.fromkeys(a["id"] for a in map(pc.app_of, here) if a))
+    if not apps:
+        raise Refused("No windows here that I know how to open")
+    mine = load_mine()
+
+    def run():
+        mine[name] = ["app:" + a for a in apps]
+        store_mine(mine)
+    names = ", ".join(next(a["name"] for a in pc.apps if a["id"] == i) for i in apps)
+    return Action(f"{'Replace' if name in mine else 'Remember'} “{name}”: {names}", run, confirm=name in mine, repeat=False)
+
+
+def forget(pc, name):
+    mine = load_mine()
+    if name not in mine:
+        raise Refused(f"You have no command called “{name}”")
+
+    def run():
+        del mine[name]
+        store_mine(mine)
+    return Action(f"Forget “{name}”", run, confirm=True, repeat=False)
+
+
+def own_command(pc, s):
+    mine = load_mine()
+    s = re.sub(r"^(?:start|open|run|go to|launch) ", "", s)
+    name = s if s in mine else next(iter(difflib.get_close_matches(s, mine, 1, 0.85)), None)
+    if not name:
+        return None
+    steps = mine[name]
+
+    def run():
+        for i, step in enumerate(steps, 1):
+            try:
+                do_step(pc.terminals, step)
+            except Refused as e:
+                raise Refused(f"“{name}” stopped at step {i} of {len(steps)}: {e}")
+        return f"“{name}” done"
+    return Action(f"“{name}”", run, repeat=False)
+
+
+def do_step(terminals, step):
+    pc = PC(terminals)
+    if not step.startswith("app:"):
+        action = understand(pc, step, own=False)
+        if action.confirm:
+            raise Refused(f"“{step}” needs a confirmation, so it can't be part of a command")
+        action.run()
+        time.sleep(0.15)
+        return
+    app = next((a for a in pc.apps if a["id"] == step[4:]), None)
+    if not app:
+        raise Refused(f"{step[4:]} isn't installed")
+    window = next((w for w in pc.windows if pc.app_of(w) is app), None)
+    if window:
+        sh("umbriel", "msg", "window-focus", window["id"])
+        return
+    before = {w["id"] for w in pc.windows}
+    launch(app)()
+    until = time.monotonic() + 12
+    while time.monotonic() < until:  # the next one should open beside it, not before it
+        time.sleep(0.2)
+        if any(w["id"] not in before for w in ask_json("umbriel", "windows", "--json")):
+            time.sleep(0.2)
+            return
+    raise Refused(f"{app['name']} didn't open")
+
+
 def screenshot(kind):
     def run():
         sh("noctalia", "msg", "screenshot-" + kind, timeout=10)
@@ -515,7 +632,8 @@ RULES = [
      lambda pc, d: Action(f"Make window {d}", umbriel("window-modify-primary-extent",
                                                      "0.1" if d in ("wider", "bigger") else "-0.1"))),
     (r"(?:center|centre)(?: window| it| this)?", lambda pc: Action("Center window", umbriel("column-center"))),
-    (r"(?:show |open |close |toggle )?(?:overview|all windows)",
+    (r"(?:show |see |close |toggle )?all windows", lambda pc: Action("Toggle all windows", umbriel("overview-toggle", "spread"))),
+    (r"(?:show |open |close |toggle )?overview",
      lambda pc: Action("Toggle overview", umbriel("overview-toggle"))),
     (r"(?:open |show )?(?:launcher|app launcher|applications|start menu)",
      lambda pc: Action("Toggle launcher", lambda: sh("noctalia", "msg", "panel-toggle", "launcher") and None)),
@@ -553,6 +671,15 @@ RULES = [
     (r"zoom out", lambda pc: key_action(pc, "ctrl+minus", "Zoom out")),
     (r"(?:reset zoom|zoom reset|normal zoom)", lambda pc: key_action(pc, "ctrl+0", "Reset zoom")),
     (r"(?:address bar|go to address bar|focus address bar)", lambda pc: edit(pc, "ctrl+l", None, "Address bar")),
+    # Pointing
+    (r"(?:left )?click(?: (?:here|this|that|it))?", lambda pc: click()),
+    (r"double click(?: (?:here|this|that|it))?|open this", lambda pc: click(times=2)),
+    (r"(right|middle) click(?: (?:here|this|that|it))?", lambda pc, b: click(b)),
+    (r"select (?:this |that )?(word|line)", lambda pc, w: click(times=2 if w == "word" else 3, label=f"Select this {w}")),
+    (r"copy (?:this |that )?(word|line)", copy_here),
+    # Your own
+    (r"(?:remember|save) (?:this |these |these windows |this workspace )?as (.+)", remember),
+    (r"forget (?:command )?(.+)", forget),
     # Editing
     (r"copy(?: that| this| it)?", lambda pc: edit(pc, "ctrl+c", "ctrl+shift+c", "Copy")),
     (r"paste(?: that| this| it)?", lambda pc: edit(pc, "ctrl+v", "ctrl+shift+v", "Paste")),
@@ -592,8 +719,8 @@ OPEN = re.compile(r"(open|launch|start|run|go to|switch to|focus|focus on|show|s
 DOMAIN = re.compile(r"(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/\S*)?")
 
 
-def understand(pc, text):
-    """Returns the Action for a spoken command, or raises Refused."""
+def understand(pc, text, own=True):
+    """Returns the Action for a spoken command, or raises Refused. own: also look in your own commands."""
     s = normalize(text)
     if not s:
         raise Refused("No command heard")
@@ -609,7 +736,7 @@ def understand(pc, text):
     if m and m[1] in KEY_NAMES and not (m[1] == "tab" and m[2]):
         return key_action(pc, KEY_NAMES[m[1]], times=limit(int(m[2] or times)))
 
-    action = find_action(pc, s, text)
+    action = find_action(pc, s, text, own)
     if times > 1:
         if action.confirm or not action.repeat:
             raise Refused(f"“{action.label}” can't be repeated")
@@ -665,8 +792,8 @@ def match_rules(pc, s):
     return None
 
 
-def find_action(pc, s, text):
-    action = match_rules(pc, s)
+def find_action(pc, s, text, own):
+    action = match_rules(pc, s) or own and own_command(pc, s)
     if action:
         return action
     original = polite(re.sub(r"[\s.!?,]+$", "", " ".join(text.split())))
