@@ -46,6 +46,7 @@ final class Walkie {
     private static final int MAX_BYTES = RATE * 2 * 180; // 3 minutes
     private static final int MIN_BYTES = RATE * 2 * 3 / 10; // 0.3 s
     private static final int TAIL_MS = 150; // people release on the last syllable
+    private static final int LANGUAGE_WAIT_MS = 600; // then go by the language last seen
     static final int HOLD_MS = 300; // shorter presses of the button are taps
 
     private static Walkie instance;
@@ -69,7 +70,9 @@ final class Walkie {
     String status = "Hold the Bixby button or the pad below";
     String text;
     Boolean online;
-    String language;
+    volatile String language;
+    private volatile boolean languageChecked; // since the current press
+    private volatile int toggles; // language switches not finished yet; written on the main thread
     Runnable listener;
 
     private boolean lastClipFailed; // sender thread only
@@ -111,6 +114,8 @@ final class Walkie {
         current = t;
         wake.acquire(5 * 60_000);
         say("Listening…", null);
+        languageChecked = false;
+        refresh(); // so the listening buzz is right even after a switch on the PC
         new Thread(() -> record(t), "record").start();
     }
 
@@ -144,7 +149,12 @@ final class Walkie {
                 int n = rec.read(buf, 0, buf.length);
                 if (n < 0) throw new IOException("Mic stopped (" + n + ")");
                 // Felt only once audio is flowing and the press is long enough not to be a tap.
-                if (first && SystemClock.uptimeMillis() - t.started >= HOLD_MS) { first = false; buzz(30); }
+                long held = SystemClock.uptimeMillis() - t.started;
+                if (toggles > 0) first = false; // the switch confirms itself, and names the language
+                if (first && held >= HOLD_MS && (languageChecked || held >= LANGUAGE_WAIT_MS)) {
+                    first = false;
+                    buzzListening();
+                }
                 for (int i = 0; i < n && silent; i++) if (buf[i] != 0) silent = false;
                 pcm.write(buf, 0, n);
                 if (t.stop && until == Long.MAX_VALUE) until = System.currentTimeMillis() + TAIL_MS;
@@ -290,6 +300,7 @@ final class Walkie {
         main.post(() -> {
             online = ok;
             language = ok && !s.isNull("language") ? s.optString("language") : null;
+            languageChecked = true;
             changed();
         });
     }
@@ -298,13 +309,14 @@ final class Walkie {
 
     void toggleLanguage() {
         say("Switching language…", null);
+        toggles++;
         job(() -> {
             try {
                 JSONObject r = call("/api/toggle-lang", new byte[0], "text/plain", 30_000);
                 if (r.optBoolean("ok")) {
                     applyStatus(r);
                     String lang = r.optString("language");
-                    if (lang.equals("he") || lang.equals("iw")) buzzHebrew(); else buzzEnglish();
+                    if (isHebrew(lang)) buzzHebrew(); else buzzEnglish();
                     say("Active: " + r.optString("model"), null);
                 } else {
                     buzzFail();
@@ -315,6 +327,8 @@ final class Walkie {
                 buzzFail();
                 applyStatus(null);
                 say(e instanceof Unpaired ? e.getMessage() : "Can't reach the PC", null);
+            } finally {
+                main.post(() -> toggles--);
             }
         });
     }
@@ -411,6 +425,15 @@ final class Walkie {
 
     private void buzz(long ms) { vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE)); }
     private void buzzFail() { vibrate(VibrationEffect.createWaveform(new long[] {0, 120, 90, 120}, -1)); }
+    static boolean isHebrew(String lang) { return "he".equals(lang) || "iw".equals(lang); }
+
+    /** One pulse for English, two for Hebrew, one long if the language is unknown. */
+    private void buzzListening() {
+        String lang = language;
+        if (lang == null) buzz(400);
+        else if (isHebrew(lang)) vibrate(VibrationEffect.createWaveform(new long[] {0, 40, 90, 40}, -1));
+        else buzz(40);
+    }
     private void buzzEnglish() { buzz(300); } // one long
     private void buzzHebrew() { vibrate(VibrationEffect.createWaveform(new long[] {0, 50, 70, 50, 70, 50}, -1)); } // three quick
     private void vibrate(VibrationEffect e) {

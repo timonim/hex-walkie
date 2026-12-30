@@ -120,7 +120,7 @@ public class MainActivity extends Activity {
     private void render() {
         pc.setText(w.online == null ? "● PC –" : w.online ? "● PC connected" : "● PC not reachable");
         pc.setTextColor(w.online == null ? DIM : w.online ? GREEN : RED);
-        boolean he = "he".equals(w.language) || "iw".equals(w.language);
+        boolean he = Walkie.isHebrew(w.language);
         lang.setText(w.language == null ? "–" : he ? "עברית ⇄" : w.language.toUpperCase() + " ⇄");
         paint(lang, w.language == null ? LINE : he ? PURPLE : BLUE, 24);
         enableButton.setVisibility(ButtonService.running ? View.GONE : View.VISIBLE);

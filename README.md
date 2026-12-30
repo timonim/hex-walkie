@@ -7,6 +7,7 @@ Push-to-talk dictation from a phone (Galaxy S10e, LineageOS) into the focused wi
 - `android/`: the phone app. `build.sh` builds it, `install.sh` installs and pairs it over USB.
 
 Bixby button: hold to talk, tap for Enter, double tap to switch language (one long buzz = English, three quick = Hebrew).
+While holding, the listening buzz gives the language: one pulse = English, two = Hebrew, one long = unknown.
 Working with the screen off needs root; a LineageOS update can remove it.
 
 Not in git (see `.gitignore`), so back these up separately if they matter: `token`, `key.pem`, `cert.pem` and
