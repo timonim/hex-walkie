@@ -11,3 +11,7 @@ android/build/
 *.apk
 *.idsig
 __pycache__/
+# Trial recordings and detector binaries
+trial/clips/
+trial/results.json
+trial/lid/

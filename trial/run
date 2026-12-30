@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Language detection trial: records prompted clips from the phone, then scores the detector.
+
+Takes over port 8765 from the hex-walkie service while it runs and starts the service again at the end,
+whichever way it ends. Nothing is typed or pasted.
+"""
+import array
+import json
+import signal
+import ssl
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE.parent), str(HERE)]
+sys.dont_write_bytecode = True
+import server  # noqa: E402
+from lid import Detector, load  # noqa: E402
+
+CLIPS = HERE / "clips"
+# language that should be detected, kind, what to say
+PROMPTS = [
+    ("en", "normal", "Can you check why the build failed this morning?"),
+    ("he", "normal", "אפשר לבדוק למה זה הפסיק לעבוד הבוקר?"),
+    ("en", "very short", "Yes, please."),
+    ("he", "very short", "כן, בבקשה."),
+    ("en", "WHISPER", "I'm whispering this one so nobody hears me."),
+    ("he", "WHISPER", "אני לוחש את זה כדי שאף אחד לא ישמע."),
+    ("en", "very short", "Okay."),
+    ("he", "very short", "אוקיי."),
+    ("en", "normal", "Let's move the meeting to Thursday afternoon."),
+    ("he", "mixed", "תעשה commit ואז push ל-GitHub."),
+    ("en", "WHISPER, short", "Sounds good."),
+    ("he", "WHISPER, short", "נשמע טוב."),
+    ("en", "short", "Try it again now."),
+    ("he", "short", "תנסה שוב עכשיו."),
+    ("en", "WHISPER", "Remind me to call the bank tomorrow."),
+    ("he", "WHISPER", "תזכיר לי להתקשר לבנק מחר."),
+    ("en", "mixed", "I'm going to the makolet, tell Ima I'll be back soon."),
+    ("he", "mixed", "ה-server נפל, צריך לעשות restart ל-service."),
+    ("en", "normal", "This is a longer sentence, just to see how it does when I keep talking for a while."),
+    ("he", "normal", "זה משפט קצת יותר ארוך, רק כדי לראות איך זה עובד כשאני ממשיך לדבר."),
+]
+done = threading.Event()
+
+
+class Trial:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.saved = []  # clip ids, in prompt order
+
+    def show(self):
+        n = len(self.saved)
+        if n == len(PROMPTS):
+            return
+        _, kind, text = PROMPTS[n]
+        print(f"\n\033[1m{n + 1}/{len(PROMPTS)}\033[0m  [{kind}]\n    \033[1;36m{text}\033[0m", flush=True)
+        # Many terminals show Hebrew backwards; notifications don't.
+        subprocess.run(["notify-send", "-a", "Hex Walkie", "-t", "60000", "-h",
+                        "string:x-canonical-private-synchronous:hex-walkie-trial",
+                        f"{n + 1}/{len(PROMPTS)} · {kind}", text], stderr=subprocess.DEVNULL)
+
+    def dictate(self, body, ctype, auto_send, clip_id):
+        with self.lock:
+            n = len(self.saved)
+            if clip_id and clip_id in self.saved:  # the phone is retrying one we have
+                return {"ok": True, "text": "Already saved", "auto_send": False, "elapsed_ms": 0}
+            if n >= len(PROMPTS):
+                raise server.WalkieError("Trial finished")
+            (CLIPS / f"{n + 1:02}.wav").write_bytes(body)
+            self.saved.append(clip_id or str(n))
+            print("    saved", flush=True)
+            self.show()
+            if len(self.saved) == len(PROMPTS):
+                threading.Timer(1, done.set).start()
+            return {"ok": True, "text": f"Saved {n + 1} of {len(PROMPTS)}", "auto_send": False, "elapsed_ms": 0}
+
+    def key(self, action):
+        if action != "undo":
+            raise server.WalkieError("Trial running: nothing is typed")
+        with self.lock:
+            if self.saved and len(self.saved) < len(PROMPTS):
+                self.saved.pop()
+                print("    going back one", flush=True)
+                self.show()
+        return {"ok": True, "action": action}
+
+    def toggle(self):
+        raise server.WalkieError("Trial running: no need to switch")
+
+
+def louder(pcm):
+    peak = max((abs(x) for x in pcm), default=0) or 1
+    return array.array("f", (x * 0.9 / peak for x in pcm))
+
+
+def score():
+    variants = {"plain": (Detector(vad=False), lambda a: a), "louder": (Detector(vad=False), louder),
+                "speech only": (Detector(vad=True), louder)}
+    right, rows = dict.fromkeys(variants, 0), []
+    print(f"\n{'#':>2}  {'kind':15} {'length':>6}  want  " + "  ".join(f"{v:>12}" for v in variants))
+    for i, (want, kind, text) in enumerate(PROMPTS, 1):
+        pcm = load(CLIPS / f"{i:02}.wav")
+        row = {"n": i, "want": want, "kind": kind, "text": text, "seconds": round(len(pcm) / 16000, 2)}
+        cells = []
+        for name, (det, prep) in variants.items():
+            got, p = det.detect(prep(array.array("f", pcm)))
+            right[name] += got == want
+            row[name] = [got, round(p, 3)]
+            cells.append(f"{(got or 'none') + f' {p:.0%}' + ('  ' if got == want else ' ✗'):>12}")
+        rows.append(row)
+        print(f"{i:>2}  {kind:15} {row['seconds']:>5}s  {want:4}  " + "  ".join(cells))
+    print("\nRight: " + ", ".join(f"{k} {v}/{len(PROMPTS)}" for k, v in right.items()))
+    (HERE / "results.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1))
+
+
+def main():
+    CLIPS.mkdir(mode=0o700, exist_ok=True)
+    for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, lambda *_: sys.exit("\nStopped."))
+    service = server.PORT == 8765
+    trial = server.WALKIE = Trial()
+    server.WalkieHandler.log_message = lambda *a: None
+    try:
+        if service:
+            subprocess.run(["systemctl", "--user", "stop", "hex-walkie"], check=True)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(str(server.BASE_DIR / "cert.pem"), str(server.BASE_DIR / "key.pem"))
+        srv = server.WalkieServer((server.HOST, server.PORT), server.WalkieHandler, ctx)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        print("Hold the Bixby button and say each line. Nothing gets typed on the PC.\n"
+              "Made a mistake? Press Undo in the phone app to redo the last one. Ctrl+C stops.")
+        trial.show()
+        while not done.wait(0.5):
+            pass
+        srv.shutdown()
+        srv.server_close()
+    finally:
+        if service:
+            subprocess.run(["systemctl", "--user", "start", "hex-walkie"])
+            print("\nNormal dictation is back on.", flush=True)
+    score()
+
+
+main()
