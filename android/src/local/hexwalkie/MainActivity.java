@@ -4,30 +4,32 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
-import android.graphics.Color;
 import android.graphics.Insets;
-import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.TextUtils;
 import android.view.Gravity;
-import android.view.HapticFeedbackConstants;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-/** Status and controls. Without root it keeps the screen on, which the Bixby button then needs. */
+/** Status and controls. Without root it keeps the screen on, which the buttons then need. */
 public class MainActivity extends Activity {
-    private static final int CARD = 0xFF10131A, LINE = 0xFF262E40, FG = 0xFFF3F5F8, DIM = 0xFF8B95A7;
-    private static final int RED = 0xFFEF4444, AMBER = 0xFFF59E0B, GREEN = 0xFF22C55E, BLUE = 0xFF3B82F6, PURPLE = 0xFFA855F7;
+    private static final String[] MODES = {"auto", "en", "he"}, MODE_NAMES = {"Auto", "English", "עברית"};
 
     private Walkie w;
-    private TextView pc, lang, status, heard, pad, auto, enableButton, retry, screen;
+    private Look look;
+    private TextView pc, status, heard, hint;
+    private final Look.Button[] modes = new Look.Button[3];
+    private Look.Button enable, retry, command, auto, confirm;
+    private LinearLayout ask;
+    private TalkPad pad;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable poll = new Runnable() {
         @Override public void run() { w.refresh(); handler.postDelayed(this, 10_000); }
@@ -36,70 +38,112 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         w = Walkie.get(this);
+        look = new Look(this);
 
-        LinearLayout root = column();
-        root.setBackgroundColor(Color.BLACK);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(look.surface);
         root.setOnApplyWindowInsetsListener((v, in) -> {
             Insets i = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            v.setPadding(i.left + dp(14), i.top + dp(10), i.right + dp(14), i.bottom + dp(14));
+            v.setPadding(i.left + dp(16), i.top + dp(8), i.right + dp(16), i.bottom + dp(12));
             return WindowInsets.CONSUMED;
         });
 
         LinearLayout top = row();
-        pc = label(15, FG);
+        top.addView(look.label(24, 700, look.onSurface));
+        ((TextView) top.getChildAt(0)).setText("Hex Walkie");
+        pc = look.label(14, 600, look.dim);
+        pc.setGravity(Gravity.END);
         top.addView(pc, new LinearLayout.LayoutParams(0, -2, 1));
-        lang = button("–", v -> w.toggleLanguage());
-        top.addView(lang, new LinearLayout.LayoutParams(-2, dp(48)));
-        root.addView(top);
+        root.addView(top, new LinearLayout.LayoutParams(-1, dp(44)));
 
-        enableButton = button("Bixby button is off. Tap to enable it", v ->
-                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-        root.addView(enableButton, gap(-1, dp(52)));
+        LinearLayout group = row();
+        for (int i = 0; i < 3; i++) {
+            String mode = MODES[i];
+            modes[i] = look.new Button(MODE_NAMES[i], 15).tap(() -> w.setLanguage(mode));
+            join(group, modes[i], i, 3);
+        }
+        root.addView(group, below(6, 48));
 
-        screen = label(13, DIM);
-        root.addView(screen, gap(-1, -2));
-        status = label(15, FG);
-        root.addView(status, gap(-1, -2));
-        heard = label(18, FG);
-        heard.setMaxLines(6);
-        root.addView(heard, gap(-1, -2));
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(20), dp(16), dp(20), dp(16));
+        GradientDrawable box = new GradientDrawable();
+        box.setColor(look.container);
+        box.setCornerRadius(dp(28));
+        card.setBackground(box);
+        card.setMinimumHeight(dp(104));
+        status = look.label(15, 600, look.dim);
+        card.addView(status);
+        heard = look.label(20, 500, look.onSurface);
+        heard.setMaxLines(4);
+        heard.setEllipsize(TextUtils.TruncateAt.END);
+        heard.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
+        card.addView(heard, below(4, -2));
+        root.addView(card, below(10, -2));
 
-        retry = button("", v -> w.retryUnsent());
+        enable = look.new Button("Buttons are off. Tap to enable them", 15).colors(look.errorBox, look.onErrorBox)
+                .tap(() -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        root.addView(enable, below(10, 52));
+        retry = look.new Button("", 15).colors(look.secondaryBox, look.onSecondaryBox).tap(() -> w.retryUnsent());
         retry.setOnLongClickListener(v -> {
             new AlertDialog.Builder(this).setMessage("Delete the kept recordings?")
                     .setPositiveButton("Delete", (d, x) -> w.discardUnsent()).setNegativeButton("Keep", null).show();
             return true;
         });
-        root.addView(retry, gap(-1, dp(52)));
+        root.addView(retry, below(10, 52));
 
-        pad = label(22, FG);
-        pad.setTypeface(Typeface.DEFAULT_BOLD);
-        pad.setGravity(Gravity.CENTER);
-        pad.setOnTouchListener((v, e) -> {
-            int a = e.getActionMasked();
-            if (a == MotionEvent.ACTION_DOWN) w.start();
-            else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) w.stop();
-            return true;
+        pad = new TalkPad(this, look, w);
+        Look.hold(pad, new Look.Hold() {
+            boolean mine;
+            @Override public void down() { mine = w.start(false); }
+            @Override public void up() { if (mine) w.stop(); }
         });
-        LinearLayout.LayoutParams fill = gap(-1, 0);
+        LinearLayout.LayoutParams fill = below(4, 0);
         fill.weight = 1;
         root.addView(pad, fill);
 
-        LinearLayout r1 = row();
-        cell(r1, button("↵ Enter", v -> w.enter()));
-        auto = button("", v -> {
+        hint = look.label(13, 500, look.dim);
+        hint.setGravity(Gravity.CENTER);
+        root.addView(hint, below(2, -2));
+
+        ask = row();
+        confirm = look.new Button("", 17).corners(36, 8).colors(look.errorBox, look.onErrorBox).tap(() -> w.confirm());
+        confirm.setEllipsize(TextUtils.TruncateAt.END);
+        ask.addView(confirm, new LinearLayout.LayoutParams(0, -1, 2));
+        LinearLayout.LayoutParams no = new LinearLayout.LayoutParams(0, -1, 1);
+        no.leftMargin = dp(4);
+        ask.addView(look.new Button("Cancel", 15).corners(8, 36).colors(look.high, look.onSurface).tap(() -> w.cancelAsk()), no);
+        root.addView(ask, below(10, 72));
+
+        command = look.new Button("Hold for a command", 17).corners(36, 36);
+        Look.hold(command, new Look.Hold() {
+            boolean mine;
+            @Override public void down() { mine = w.start(true); }
+            @Override public void up() { if (mine) w.stop(); }
+        });
+        root.addView(command, below(10, 72));
+
+        LinearLayout keys = row();
+        Look.Button enter = look.new Button("Enter", 15).colors(look.primary, look.onPrimary).tap(() -> w.enter());
+        auto = look.new Button("", 14).tap(() -> {
             w.prefs.edit().putBoolean("autoSend", !w.prefs.getBoolean("autoSend", false)).apply();
             render();
         });
-        cell(r1, auto);
-        root.addView(r1, gap(-1, dp(56)));
-        LinearLayout r2 = row();
-        cell(r2, button("Undo", v -> w.key("undo", "Sent Ctrl+Z")));
-        cell(r2, button("Clear", v -> w.key("clear", "Sent Clear")));
-        cell(r2, button("Paste last", v -> w.key("paste-last", "Pasted last dictation")));
-        root.addView(r2, gap(-1, dp(52)));
+        join(keys, enter, 0, 2);
+        join(keys, auto, 1, 2);
+        root.addView(keys, below(10, 52));
+
+        LinearLayout more = row();
+        join(more, plain("Undo").tap(() -> w.key("undo", "Sent Ctrl+Z")), 0, 3);
+        join(more, plain("Clear").tap(() -> w.key("clear", "Sent Clear")), 1, 3);
+        join(more, plain("Paste last").tap(() -> w.key("paste-last", "Pasted last dictation")), 2, 3);
+        root.addView(more, below(4, 48));
         setContentView(root);
 
+        int light = look.night() ? 0 : WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        getWindow().getInsetsController().setSystemBarsAppearance(light,
+                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != 0)
             requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, 1);
     }
@@ -107,6 +151,7 @@ public class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         w.listener = this::render;
+        w.forgetOldStatus();
         render();
         handler.post(poll);
     }
@@ -118,65 +163,55 @@ public class MainActivity extends Activity {
     }
 
     private void render() {
-        pc.setText(w.online == null ? "● PC –" : w.online ? "● PC connected" : "● PC not reachable");
-        pc.setTextColor(w.online == null ? DIM : w.online ? GREEN : RED);
-        boolean he = Walkie.isHebrew(w.language);
-        lang.setText(w.language == null ? "–" : Walkie.AUTO.equals(w.language) ? "Auto ⇄" : he ? "עברית ⇄" : w.language.toUpperCase() + " ⇄");
-        paint(lang, w.language == null ? LINE : Walkie.AUTO.equals(w.language) ? GREEN : he ? PURPLE : BLUE, 24);
-        enableButton.setVisibility(ButtonService.running ? View.GONE : View.VISIBLE);
-        paint(enableButton, AMBER, 16);
-        screen.setText(!ButtonService.running ? "Bixby button: –" : ButtonService.rootActive
-                ? "Bixby button: hold to talk, tap for Enter, double tap for language" : "No root: Bixby button needs the screen on");
-        if (ButtonService.rootActive) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        else getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        pc.setText(w.online == null ? "PC –" : w.online ? "●  PC connected" : "○  PC not reachable");
+        pc.setTextColor(w.online == null || w.online ? look.dim : look.onErrorBox);
+        for (int i = 0; i < 3; i++) {
+            boolean on = MODES[i].equals(w.language); // none is selected while it is unknown
+            modes[i].colors(on ? look.primary : look.high, on ? look.onPrimary : look.onSurface).selected(on);
+        }
         status.setText(w.status);
         heard.setText(w.text == null ? "" : w.text);
+        heard.setVisibility(TextUtils.isEmpty(w.text) ? View.GONE : View.VISIBLE);
+
+        enable.setVisibility(ButtonService.running ? View.GONE : View.VISIBLE);
+        hint.setText(!ButtonService.running ? "Buttons: –" : ButtonService.rootActive
+                ? "Hold Bixby to dictate · Volume Down for commands" : "No root: the buttons need the screen on");
+        if (ButtonService.rootActive) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         int n = w.unsent().length;
         retry.setVisibility(n > 0 && w.sending == 0 ? View.VISIBLE : View.GONE);
         retry.setText("Paste " + n + " unsent now · hold to delete");
-        pad.setText(w.recording() ? "LISTENING…" : w.sending > 0 ? "SENDING…" : "HOLD TO TALK");
-        paint(pad, w.recording() ? RED : w.sending > 0 ? AMBER : LINE, 28);
+
+        boolean commanding = w.recordingCommand();
+        if (w.recording())
+            pad.show(TalkPad.LISTENING, "Listening", commanding ? look.tertiary : look.primary, commanding ? look.onTertiary : look.onPrimary);
+        else if (w.sending > 0) pad.show(TalkPad.SENDING, "Sending", look.secondaryBox, look.onSecondaryBox);
+        else pad.show(TalkPad.IDLE, "Hold to talk", look.primaryBox, look.onPrimaryBox);
+        command.colors(commanding ? look.tertiary : look.tertiaryBox, commanding ? look.onTertiary : look.onTertiaryBox);
+        ask.setVisibility(w.asking() ? View.VISIBLE : View.GONE);
+        command.setVisibility(w.asking() ? View.GONE : View.VISIBLE);
+        if (w.asking()) confirm.setText(w.askLabel);
+
         boolean on = w.prefs.getBoolean("autoSend", false);
-        auto.setText(on ? "Auto-Enter: ON" : "Auto-Enter: OFF");
-        paint(auto, on ? BLUE : LINE, 16);
+        auto.setText(on ? "Auto-Enter on" : "Auto-Enter off");
+        auto.colors(on ? look.secondaryBox : look.high, on ? look.onSecondaryBox : look.onSurface).selected(on);
     }
 
-    // ---- tiny view helpers ----
+    // ---- layout helpers ----
 
-    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
-    private LinearLayout column() { LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); return l; }
+    private int dp(float v) { return Math.round(look.dp(v)); }
     private LinearLayout row() { LinearLayout l = new LinearLayout(this); l.setGravity(Gravity.CENTER_VERTICAL); return l; }
-    private LinearLayout.LayoutParams gap(int width, int height) {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(width, height);
-        p.topMargin = dp(10);
+    private Look.Button plain(String s) { return look.new Button(s, 15).colors(look.high, look.onSurface); }
+    private LinearLayout.LayoutParams below(int gap, int height) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, height > 0 ? dp(height) : height);
+        p.topMargin = dp(gap);
         return p;
     }
-    private void cell(LinearLayout row, View v) {
+    /** Adds a button to a connected group: outer corners round, inner ones nearly square. */
+    private void join(LinearLayout row, Look.Button b, int i, int count) {
+        b.corners(i == 0 ? 26 : 8, i == count - 1 ? 26 : 8);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, 1);
-        if (row.getChildCount() > 0) p.leftMargin = dp(10);
-        row.addView(v, p);
-    }
-    private TextView label(int sp, int color) {
-        TextView t = new TextView(this);
-        t.setTextSize(sp);
-        t.setTextColor(color);
-        return t;
-    }
-    private TextView button(String s, View.OnClickListener l) {
-        TextView t = label(15, FG);
-        t.setText(s);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(dp(14), 0, dp(14), 0);
-        paint(t, LINE, 16);
-        t.setOnClickListener(v -> { v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); l.onClick(v); });
-        return t;
-    }
-    private void paint(View v, int stroke, int radius) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(CARD);
-        d.setCornerRadius(dp(radius));
-        d.setStroke(dp(stroke == LINE ? 1 : 2), stroke);
-        v.setBackground(d);
+        if (i > 0) p.leftMargin = dp(3);
+        row.addView(b, p);
     }
 }

@@ -67,7 +67,7 @@ final class Walkie {
     private Take current; // the recording in progress, if any
     int sending;
     private int jobs; // everything queued for the PC, recordings included
-    String status = "Hold the Bixby button or the pad below";
+    String status = "Ready";
     String text;
     Boolean online;
     volatile String language;
@@ -98,25 +98,33 @@ final class Walkie {
 
     private static final class Take {
         final long started = SystemClock.uptimeMillis();
+        final boolean command;
+        Take(boolean command) { this.command = command; }
         volatile boolean stop, discard;
     }
 
     boolean recording() { return current != null; }
+    boolean recordingCommand() { return current != null && current.command; }
+    /** Loudness of the mic right now, 0 to 1. */
+    volatile float level;
 
-    void start() {
-        if (current != null && !current.stop) return;
+    /** Returns false if it didn't start, so the release of this button means nothing. */
+    boolean start(boolean command) {
+        if (current != null && !current.stop) return false;
         if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             buzzFail();
             say("Mic permission needed: open Hex Walkie", null);
-            return;
+            return false;
         }
-        Take t = new Take();
+        Take t = new Take(command);
+        text = null; // what was heard before has nothing to do with this one
         current = t;
         wake.acquire(5 * 60_000);
-        say("Listening…", null);
+        say(command ? "Listening for a command…" : "Listening…", null);
         languageChecked = false;
-        refresh(); // so the listening buzz is right even after a switch on the PC
+        if (!command) refresh(); // so the listening buzz is right even after a switch on the PC
         new Thread(() -> record(t), "record").start();
+        return true;
     }
 
     void stop() { if (current != null) current.stop = true; }
@@ -150,11 +158,12 @@ final class Walkie {
                 if (n < 0) throw new IOException("Mic stopped (" + n + ")");
                 // Felt only once audio is flowing and the press is long enough not to be a tap.
                 long held = SystemClock.uptimeMillis() - t.started;
-                if (toggles > 0) first = false; // the switch confirms itself, and names the language
-                if (first && held >= HOLD_MS && (languageChecked || held >= LANGUAGE_WAIT_MS)) {
+                if (toggles > 0 && !t.command) first = false; // the switch confirms itself, and names the language
+                if (first && held >= HOLD_MS && (t.command || languageChecked || held >= LANGUAGE_WAIT_MS)) {
                     first = false;
-                    buzzListening();
+                    if (t.command) buzzCommand(); else buzzListening();
                 }
+                level = loudness(buf, n);
                 for (int i = 0; i < n && silent; i++) if (buf[i] != 0) silent = false;
                 pcm.write(buf, 0, n);
                 if (t.stop && until == Long.MAX_VALUE) until = System.currentTimeMillis() + TAIL_MS;
@@ -164,6 +173,7 @@ final class Walkie {
             error = e.getMessage() == null ? e.toString() : e.getMessage();
         } finally {
             if (rec != null) rec.release();
+            level = 0;
         }
         final String err = error;
         final boolean mute = silent;
@@ -179,10 +189,19 @@ final class Walkie {
                 buzzFail();
                 say("Android is muting the mic", null);
                 releaseWake();
+            } else if (t.command) {
+                queueCommand(wav(pcm.toByteArray()));
             } else {
                 queue(UUID.randomUUID().toString(), wav(pcm.toByteArray()), prefs.getBoolean("autoSend", false), null);
             }
         });
+    }
+
+    private static float loudness(byte[] b, int n) {
+        double sum = 0;
+        for (int i = 0; i + 1 < n; i += 2) { double s = (short) (b[i] & 0xff | b[i + 1] << 8); sum += s * s; }
+        double db = 10 * Math.log10(sum / Math.max(1, n / 2) + 1); // 0 to 90
+        return (float) Math.max(0, Math.min(1, (db - 30) / 45));
     }
 
     private void releaseWake() { if (current == null && jobs == 0 && wake.isHeld()) wake.release(); }
@@ -254,6 +273,101 @@ final class Walkie {
         return false;
     }
 
+    // ---- commands ----
+
+    private static final int COMMAND_MAX_AGE_MS = 15_000; // later than this it would come as a surprise
+    private String askId;
+    /** What the PC wants confirmed, e.g. "Close Zen Browser". Main thread only. */
+    String askLabel;
+    private final Runnable askExpired = () -> { if (askLabel != null) { endAsk(); say("Not confirmed. Nothing was done", null); } };
+
+    boolean asking() { return askLabel != null; }
+    private void endAsk() { askId = askLabel = null; main.removeCallbacks(askExpired); changed(); }
+
+    /** Unlike dictations, commands are never kept for later. */
+    private void queueCommand(byte[] wav) {
+        boolean afterClip = sending > 0;
+        long born = SystemClock.elapsedRealtime();
+        String id = UUID.randomUUID().toString();
+        sending++;
+        endAsk(); // the PC drops its question when another command arrives
+        say("Sending command…", null);
+        job(() -> {
+            if (afterClip && lastClipFailed) {
+                buzzFail();
+                say("Command skipped: what came before it failed", null);
+            } else {
+                lastClipFailed = !sendCommand(id, wav, born);
+            }
+            main.post(() -> { sending--; changed(); });
+        });
+    }
+
+    private boolean sendCommand(String id, byte[] wav, long born) {
+        String why = null;
+        for (int i = 0; i < 2; i++) {
+            if (SystemClock.elapsedRealtime() - born > COMMAND_MAX_AGE_MS) {
+                if (why == null) why = "Command dropped: the PC was busy for too long";
+                break;
+            }
+            try {
+                JSONObject r = call("/api/command", wav, "audio/wav", 20_000, "X-Clip-Id", id); // the id stops it running twice
+                setOnline(true);
+                String heard = r.isNull("heard") ? null : r.optString("heard");
+                if (!r.optBoolean("ok")) {
+                    buzzFail();
+                    say(r.optString("error", "The PC reported a failure"), heard);
+                    return false;
+                }
+                String did = r.optString("did");
+                if (r.isNull("confirm")) { buzz(20); say(did, heard); return true; }
+                buzzAsk();
+                main.post(() -> {
+                    askId = r.optString("confirm");
+                    askLabel = did;
+                    main.removeCallbacks(askExpired);
+                    main.postDelayed(askExpired, r.optInt("seconds", 10) * 1000L);
+                });
+                say(did + "?", heard);
+                return true;
+            } catch (Unpaired e) {
+                why = e.getMessage();
+                break;
+            } catch (java.net.ConnectException | java.net.NoRouteToHostException e) {
+                setOnline(false);
+                why = "Can't reach the PC. The command wasn't kept";
+            } catch (Exception e) {
+                Log.w(TAG, "command", e);
+                setOnline(false);
+                why = "No answer from the PC. The command may not have run";
+            }
+        }
+        buzzFail();
+        say(why, null);
+        return false;
+    }
+
+    void confirm() { answer(false); }
+    void cancelAsk() { answer(true); }
+
+    private void answer(boolean cancel) {
+        String id = askId;
+        if (id == null) return;
+        endAsk();
+        say(cancel ? "Cancelling…" : "Confirming…", null);
+        job(() -> {
+            try {
+                JSONObject r = call("/api/confirm", new JSONObject().put("id", id).put("cancel", cancel).toString()
+                        .getBytes(StandardCharsets.UTF_8), "application/json", 15_000);
+                if (r.optBoolean("ok")) buzz(20); else buzzFail();
+                say(r.optBoolean("ok") ? r.optString("did") : r.optString("error", "The PC reported a failure"), null);
+            } catch (Exception e) {
+                buzzFail();
+                say(e instanceof Unpaired ? e.getMessage() : "No answer from the PC. It may not have been done", null);
+            }
+        });
+    }
+
     File[] unsent() {
         File[] f = unsentDir.listFiles();
         if (f == null) return new File[0];
@@ -301,18 +415,29 @@ final class Walkie {
             online = ok;
             language = ok && !s.isNull("language") ? s.optString("language") : null;
             languageChecked = true;
+            statusAt = SystemClock.elapsedRealtime();
             changed();
         });
     }
 
+    private long statusAt = -60_000;
     private void setOnline(boolean v) { main.post(() -> { online = v; if (!v) language = null; changed(); }); }
 
-    void toggleLanguage() {
+    /** So the screen opens with a dash instead of what was true a while ago. */
+    void forgetOldStatus() {
+        if (SystemClock.elapsedRealtime() - statusAt > 15_000) { online = null; language = null; }
+    }
+
+    void toggleLanguage() { switchLanguage("/api/toggle-lang", null); }
+    void setLanguage(String mode) { switchLanguage("/api/mode", mode); }
+
+    private void switchLanguage(String path, String mode) {
         say("Switching language…", null);
         toggles++;
         job(() -> {
             try {
-                JSONObject r = call("/api/toggle-lang", new byte[0], "text/plain", 30_000);
+                JSONObject r = call(path, mode == null ? new byte[0] : new JSONObject().put("mode", mode).toString()
+                        .getBytes(StandardCharsets.UTF_8), "application/json", 30_000);
                 if (r.optBoolean("ok")) {
                     applyStatus(r);
                     String lang = r.optString("language");
@@ -339,7 +464,7 @@ final class Walkie {
         job(() -> {
             if (afterClip && lastClipFailed) {
                 buzzFail();
-                say("Enter skipped: the dictation wasn't pasted", null);
+                say("Enter skipped: what came before it failed", null);
             } else {
                 sendKey("enter", "Sent Enter");
             }
@@ -439,6 +564,10 @@ final class Walkie {
         else if (isHebrew(lang)) vibrate(VibrationEffect.createWaveform(new long[] {0, 40, 90, 40}, -1));
         else buzz(40);
     }
+    /** Commands: three quick ticks. */
+    private void buzzCommand() { vibrate(VibrationEffect.createWaveform(new long[] {0, 25, 55, 25, 55, 25}, -1)); }
+    /** "Are you sure?": long, short, long. */
+    private void buzzAsk() { vibrate(VibrationEffect.createWaveform(new long[] {0, 220, 90, 60, 90, 220}, -1)); }
     private void buzzAuto() { vibrate(VibrationEffect.createWaveform(new long[] {0, 60, 90, 300}, -1)); } // short, long
     private void buzzEnglish() { buzz(300); } // one long
     private void buzzHebrew() { vibrate(VibrationEffect.createWaveform(new long[] {0, 50, 70, 50, 70, 50}, -1)); } // three quick

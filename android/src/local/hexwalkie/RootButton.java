@@ -6,9 +6,9 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
-/** With root, reads the button straight from the kernel, so it works with the screen off. */
+/** With root, reads the buttons straight from the kernel, so it works with the screen off. */
 final class RootButton extends Thread {
-    interface Listener { void onButton(boolean down); void onActive(boolean active); }
+    interface Listener { void onButton(int code, boolean down); void onActive(boolean active); }
 
     // Raw events rather than getevent, whose output is buffered when piped.
     private static final String CMD = "for d in /sys/class/input/event*; do "
@@ -45,7 +45,8 @@ final class RootButton extends Thread {
                 in.readFully(b);
                 ByteBuffer e = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN);
                 int type = e.getShort(16), code = e.getShort(18), value = e.getInt(20);
-                if (type == EV_KEY && code == ButtonService.BIXBY_SCAN_CODE && value != 2) listener.onButton(value == 1);
+                if (type == EV_KEY && value != 2 && (code == ButtonService.BIXBY_SCAN_CODE || code == ButtonService.VOLUME_DOWN_SCAN_CODE))
+                    listener.onButton(code, value == 1);
             }
         } catch (IOException e) {
             Log.i("HexWalkie", "root button: " + e);

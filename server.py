@@ -2,6 +2,7 @@
 """Hex Walkie: receives phone audio, transcribes it with Hex, pastes it on this PC."""
 import collections
 import hmac
+import html
 import http.server
 import json
 import os
@@ -16,6 +17,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import commands
 import lid
 
 HOST = "0.0.0.0"
@@ -106,7 +108,12 @@ class Mode:
 
     def next(self):
         modes = self.available()
-        self.current = modes[(modes.index(self.current) + 1) % len(modes)]
+        self.set(modes[(modes.index(self.current) + 1) % len(modes)])
+
+    def set(self, mode):
+        if mode not in self.available():
+            raise WalkieError(f"{MODE_NAMES.get(mode, 'That language')} isn't available on the PC")
+        self.current = mode
         try:
             MODE_FILE.write_text(self.current + "\n")
         except OSError as e:
@@ -203,8 +210,8 @@ def hex_transcribe(path: str, language: str) -> str:
     return text
 
 
-def transcribe(body: bytes, ctype: str):
-    """Returns (raw text, language)."""
+def transcribe(body: bytes, ctype: str, language=None):
+    """Returns (raw text, language). Without a language, the mode decides."""
     ext = next((e for k, e in (("wav", ".wav"), ("ogg", ".ogg"), ("mp4", ".mp4")) if k in ctype), ".webm")
     with tempfile.TemporaryDirectory(prefix="hex-walkie-") as d:
         src = os.path.join(d, "in" + ext)
@@ -216,7 +223,7 @@ def transcribe(body: bytes, ctype: str):
             run_checked(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-ac", "1", "-ar", "16000", wav],
                         "Audio conversion", timeout=30)
             src = wav
-        language, sure = MODE.pick(src)
+        language, sure = (language, True) if language else MODE.pick(src)
         try:
             return hex_transcribe(src, language), language
         except NoSpeech:
@@ -317,6 +324,33 @@ KEY_ACTIONS = {
 }
 
 
+CONFIRM_SECONDS = 10
+YES = {"yes", "yeah", "yep", "confirm", "do it", "sure", "yes do it"}
+NO = {"no", "nope", "cancel", "never mind", "nevermind", "don't", "stop"}
+AGAIN = {"again", "repeat", "repeat that", "do it again", "do that again", "once more", "1 more time"}
+
+
+class Notifier:
+    """One desktop notification that is replaced each time, saying what a command was understood as."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.id = None
+
+    def show(self, title, body="", ms=2500):
+        threading.Thread(target=self._show, args=(title, body, ms), daemon=True).start()
+
+    def _show(self, title, body, ms):
+        with self.lock:
+            cmd = ["notify-send", "-a", "Hex Walkie", "-e", "-p", "-t", str(ms)]
+            if self.id:
+                cmd += ["-r", self.id]
+            try:
+                self.id = run_cmd(cmd + ["--", title, html.escape(body, quote=False)], timeout=5).stdout.decode().strip() or None
+            except (subprocess.TimeoutExpired, OSError) as e:
+                print(f"[hex-walkie] no notification: {e}", flush=True)
+
+
 class Walkie:
     """One job at a time, so two pastes can't interleave."""
 
@@ -324,6 +358,16 @@ class Walkie:
         self.lock = threading.Lock()
         self.last_text = None
         self.done = collections.OrderedDict()  # clip id -> reply, so a retry never pastes twice
+        self.pending = None  # (id, action, deadline) of a command waiting for its confirmation
+        self.last_command = None  # what "again" repeats
+        self.notifier = Notifier()
+
+    def remember(self, clip_id, reply):
+        if clip_id:
+            self.done[clip_id] = reply
+            while len(self.done) > 50:
+                self.done.popitem(last=False)
+        return reply
 
     def dictate(self, body, ctype, auto_send, clip_id):
         with self.lock:
@@ -340,11 +384,71 @@ class Walkie:
                 reply = {"ok": False, "text": text, "error": f"Heard you, but not pasted: {e}"}
             reply["language"] = language
             reply["elapsed_ms"] = int((time.monotonic() - t0) * 1000)
-            if clip_id:
-                self.done[clip_id] = reply
-                while len(self.done) > 50:
-                    self.done.popitem(last=False)
-            return reply
+            return self.remember(clip_id, reply)
+
+    def command(self, body, ctype, clip_id):
+        with self.lock:
+            if clip_id and clip_id in self.done:
+                return self.done[clip_id]
+            t0 = time.monotonic()
+            heard = None
+            try:
+                heard, _ = transcribe(body, ctype, "en")
+                reply = self.obey(heard)
+            except (WalkieError, commands.Refused) as e:
+                self.pending = None
+                reply = {"ok": False, "error": str(e)}
+                untouched = heard is None or isinstance(e, commands.Refused)
+                self.notifier.show(str(e), "Nothing was done" if untouched else "")
+            reply["heard"] = heard
+            reply["elapsed_ms"] = int((time.monotonic() - t0) * 1000)
+            print(f"[hex-walkie] command {'ok' if reply['ok'] else 'refused'} in {reply['elapsed_ms']} ms", flush=True)
+            return self.remember(clip_id, reply)
+
+    def obey(self, heard):
+        said = commands.normalize(heard)
+        pending, self.pending = self.pending, None  # any other command drops the question
+        if pending and time.monotonic() < pending[2]:
+            if said in YES:
+                return self.run(pending[1])
+            if said in NO:
+                self.notifier.show("Cancelled")
+                return {"ok": True, "did": "Cancelled"}
+        if said in AGAIN:
+            if not self.last_command:
+                raise WalkieError("No command to repeat")
+            heard = self.last_command
+        action = commands.understand(commands.PC(TERMINALS), heard)
+        if action.confirm:
+            token = secrets.token_hex(8)
+            self.pending = (token, action, time.monotonic() + CONFIRM_SECONDS)
+            self.notifier.show(action.label + "?", "Tap Volume Down or say yes", CONFIRM_SECONDS * 1000)
+            return {"ok": True, "confirm": token, "seconds": CONFIRM_SECONDS, "did": action.label}
+        reply = self.run(action)
+        self.last_command = heard if action.repeat else None
+        return reply
+
+    def run(self, action):
+        global last_paste
+        last_paste = None  # the cursor may be anywhere now
+        try:
+            did = action.run() or action.label
+        except commands.Refused as e:
+            raise WalkieError(str(e))  # it had started, so no longer a plain refusal
+        self.notifier.show(did, ms=15000 if did == commands.HELP else 2500)
+        return {"ok": True, "did": did}
+
+    def confirm(self, token, cancel=False):
+        with self.lock:
+            if cancel:
+                if self.pending and self.pending[0] == token:
+                    self.pending = None
+                    self.notifier.show("Cancelled")
+                return {"ok": True, "did": "Cancelled"}
+            pending, self.pending = self.pending, None
+            if not pending or pending[0] != token or time.monotonic() >= pending[2]:
+                raise WalkieError("Too late to confirm. Nothing was done")
+            return self.run(pending[1])
 
     def key(self, action):
         global last_paste
@@ -364,6 +468,11 @@ class Walkie:
     def toggle(self):
         with self.lock:
             MODE.next()
+            return get_status()
+
+    def set_mode(self, mode):
+        with self.lock:
+            MODE.set(mode)
             return get_status()
 
 
@@ -446,8 +555,26 @@ class WalkieHandler(http.server.BaseHTTPRequestHandler):
                 self.headers.get("X-Auto-Send", "0") == "1",
                 self.headers.get("X-Clip-Id", "")[:64],
             )
+        if self.path == "/api/command":
+            if len(body) < 100:
+                raise WalkieError("Recording too short")
+            return WALKIE.command(body, (self.headers.get("Content-Type") or "audio/webm").lower(),
+                                  self.headers.get("X-Clip-Id", "")[:64])
+        if self.path == "/api/confirm":
+            try:
+                asked = json.loads(body)
+                token, cancel = str(asked.get("id", "")), asked.get("cancel") is True
+            except (ValueError, AttributeError):
+                raise WalkieError("Bad request")
+            return WALKIE.confirm(token, cancel)
         if self.path == "/api/toggle-lang":
             return WALKIE.toggle()
+        if self.path == "/api/mode":
+            try:
+                mode = str(json.loads(body).get("mode", ""))
+            except (ValueError, AttributeError):
+                raise WalkieError("Bad request")
+            return WALKIE.set_mode(mode)
         if self.path == "/api/key":
             try:
                 action = json.loads(body).get("action", "")

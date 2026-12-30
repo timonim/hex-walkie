@@ -8,7 +8,7 @@ rm -rf build; mkdir -p build/classes build/dex
 $BT/aapt2 compile --dir res -o build/res.zip
 $BT/aapt2 link -I $JAR --manifest AndroidManifest.xml --java build/gen -o build/base.apk build/res.zip
 javac -nowarn -Xlint:-options --release 17 -cp $JAR -d build/classes src/local/hexwalkie/*.java build/gen/local/hexwalkie/R.java
-$BT/d8 --min-api 33 --lib $JAR --output build/dex $(find build/classes -name '*.class')
+$BT/d8 --min-api 34 --lib $JAR --output build/dex $(find build/classes -name '*.class')
 (cd build/dex && jar uf ../base.apk classes.dex)
 $BT/zipalign -f 4 build/base.apk build/aligned.apk
 # The key only identifies updates of this personal app; it stays on this PC.
