@@ -10,6 +10,9 @@ Bixby button: hold to talk, tap for Enter, double tap to switch language (one lo
 While holding, the listening buzz gives the language: one pulse = English, two = Hebrew, one long = unknown.
 Working with the screen off needs root; a LineageOS update can remove it.
 
+Dictations go through Hex's own clean-up, which needs `hex settings set labs.api_processing true`. If Hex can't do it,
+the raw text is pasted with only the word replacements, and the reason is in `journalctl --user -u hex-walkie`.
+
 Not in git (see `.gitignore`), so back these up separately if they matter: `token`, `key.pem`, `cert.pem` and
 `android/signing.jks`. The server creates a new `token` if it is missing; the phone must then be paired again.
 

@@ -12,6 +12,8 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 HOST = "0.0.0.0"
@@ -21,6 +23,7 @@ TOKEN_FILE = BASE_DIR / "token"
 HEX_BIN = os.environ.get("HEX_WALKIE_HEX", "/home/you/.local/bin/hex")
 TOGGLE_BIN = os.environ.get("HEX_WALKIE_TOGGLE", "/home/you/.local/bin/hex-toggle-lang")
 HEX_SETTINGS = Path("/home/you/.local/share/hex/settings.json")
+HEX_API = Path(os.environ.get("HEX_WALKIE_API", "/home/you/.local/share/hex/local-api.json"))
 
 MAX_BODY = 32 * 1024 * 1024
 SOCKET_TIMEOUT = 20
@@ -112,6 +115,32 @@ def apply_hex_replacements(text: str) -> str:
     except Exception as e:
         print(f"[hex-walkie] replacements skipped: {e}", flush=True)
     return text
+
+
+def process_text(raw: str) -> str:
+    """The text Hex itself would paste: clean-up, corrections, replacements and any rewrite.
+
+    `hex transcribe` returns raw text, so this asks the running Hex (needs its labs.api_processing
+    setting). If that fails, the raw text with our own replacements is still worth pasting.
+    """
+    # Judged by the text, as Hebrew mode also writes English. Hex's clean-up is English only.
+    language = "he" if re.search("[\u0590-\u05ff]", raw) else "en"
+    try:
+        api = json.loads(HEX_API.read_text(encoding="utf-8"))
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{int(api['port'])}/processing?process=global&language={language}",
+            data=json.dumps({"text": raw}).encode("utf-8"),
+            headers={"Authorization": f"Bearer {api['token']}", "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=35) as res:  # Hex allows an AI rewrite 30 s
+            processed = json.loads(res.read())["processed"].strip()
+        if processed:
+            return processed
+    except urllib.error.HTTPError as e:
+        print(f"[hex-walkie] Hex processing refused: {e.code} {e.read(200).decode('utf-8', 'replace')}", flush=True)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        print(f"[hex-walkie] Hex processing unavailable: {type(e).__name__}: {e}", flush=True)
+    return apply_hex_replacements(raw)
 
 
 def transcribe(body: bytes, ctype: str) -> str:
@@ -250,7 +279,7 @@ class Walkie:
             if clip_id and clip_id in self.done:
                 return self.done[clip_id]
             t0 = time.monotonic()
-            text = apply_hex_replacements(transcribe(body, ctype))
+            text = process_text(transcribe(body, ctype))
             self.last_text = text
             reply = {"ok": True, "text": text, "auto_send": auto_send}
             try:
