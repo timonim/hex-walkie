@@ -5,6 +5,8 @@ Push-to-talk dictation from a phone (Galaxy S10e, LineageOS) into the focused wi
 - `server.py`: HTTPS server on port 8765. Runs as the `hex-walkie` systemd user service.
 - `commands.py`: spoken commands. `RULES` is the full list, `ALIASES` and `SITES` hold extra names. `test_commands.py` checks them.
 - `pointer.py`: virtual scroll wheel, needs `/dev/uinput` (the `input` group) and python-evdev.
+- `touchpad.py`: the phone as a real multi-touch touchpad plus a few keys, through `/dev/uinput`. `live.py`: the open
+  connection behind it, which also sends the phone the list of windows.
 - `index.html`: backup web client. Pair it by scanning `qr.png`.
 - `android/`: the phone app. `build.sh` builds it, `install.sh` installs and pairs it over USB.
 
@@ -18,6 +20,11 @@ While holding Bixby, the listening buzz gives the mode: short-long = Auto, one p
 After a double tap: short-long = Auto, one long = English, three quick = Hebrew.
 Auto detects the language of each clip (`lid.py`) and treats unsure ones as Hebrew. The mode is separate from the model
 selected in Hex, and the models it uses are set at the top of `server.py`.
+Touchpad screen: libinput and Umbriel interpret the fingers. Two scroll, three slide the window strip (sideways) or switch
+workspace (up/down), four open the overview; change that in Umbriel under `input.touchpad`. The server turns on
+`input.touchpad.natural_scroll` while Umbriel runs, unless the config sets it. Ctrl, Shift, Alt and Super stay down until
+the next key. If the phone goes quiet for 3 seconds, everything is released.
+
 Working with the screen off needs root; a LineageOS update can remove it.
 
 Dictations go through Hex's own clean-up, which needs `hex settings set labs.api_processing true`. If Hex can't do it,

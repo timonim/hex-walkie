@@ -101,8 +101,7 @@ class PC:
 
     def app_of(self, window):
         """The installed app a window belongs to, or None."""
-        wid = (window.get("app_id") or "").lower()
-        return next((a for a in self.apps if wid and wid in (a["id"].lower(), a["wmclass"].lower())), None)
+        return owner(self.apps, window.get("app_id") or "")
 
     def name(self, window):
         app = self.app_of(window)
@@ -113,6 +112,11 @@ class PC:
 
     def is_browser(self):
         return any(b in self.need_window()["app_id"].lower() for b in BROWSERS)
+
+
+def owner(apps, app_id):
+    wid = app_id.lower()
+    return next((a for a in apps if wid and wid in (a["id"].lower(), a["wmclass"].lower())), None)
 
 
 def installed_apps():
@@ -329,6 +333,20 @@ def close_window(pc):
     return Action(f"Close {pc.name(w)}", umbriel("window-close", w["id"]), confirm=True, repeat=False)
 
 
+def nth_window(pc, n):
+    """Counted along the strip of the focused window's workspace, from the left."""
+    space = pc.need_window().get("workspace")
+    columns = {}
+    for w in pc.windows:
+        if w.get("workspace") == space and not w.get("floating") and not w.get("minimized") and not w.get("scratchpad"):
+            columns.setdefault(w.get("column", 0), []).append(w)
+    if not 1 <= n <= len(columns):
+        raise Refused(f"There is no window {n} here")
+    column = columns[sorted(columns)[n - 1]]
+    w = next((w for w in column if w.get("visible")), column[0])
+    return Action(f"Go to {pc.name(w)}", umbriel("window-focus", w["id"]), repeat=False)
+
+
 def workspaces():
     spaces = ask_json("umbriel", "workspaces", "--json")
     here = next((s for s in spaces if s.get("focused")), None)
@@ -483,6 +501,8 @@ RULES = [
     (GO + r"(?:last|previous|other) (?:window|app)|go back to last window|switch(?: back)?(?: windows?)?",
      lambda pc: Action("Previous window", umbriel("window-focus-last"))),
     (GO + r"next window", lambda pc: Action("Next window", umbriel("window-focus-next"))),
+    (GO + r"window (?:number )?(\d+)", lambda pc, n: nth_window(pc, int(n))),
+    (GO + r"(first|second|third|fourth|fifth) window", lambda pc, o: nth_window(pc, int(ORDINALS[o]))),
     (r"(?:focus|go|look) (?:to )?" + DIRECTION + r"|" + GO + r"window (?:to |on )?" + DIRECTION + r"|" + GO + DIRECTION + r" window",
      lambda pc, a, b, c: Action(f"Window {a or b or c}", umbriel(f"window-focus-{a or b or c}"))),
     (r"(?:move|push|swap) (?:this |it |window |this window )?(?:to )?(left|right)",

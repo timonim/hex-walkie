@@ -8,6 +8,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import ssl
 import subprocess
 import tempfile
@@ -19,6 +20,7 @@ from pathlib import Path
 
 import commands
 import lid
+import live
 
 HOST = "0.0.0.0"
 PORT = int(os.environ.get("HEX_WALKIE_PORT", "8765"))
@@ -476,6 +478,13 @@ class Walkie:
             return get_status()
 
 
+try:
+    from touchpad import Touchpad
+    TOUCHPAD, TOUCHPAD_ERROR = Touchpad(), None
+except Exception as err:  # no evdev or no permission: dictation and commands still work
+    TOUCHPAD, TOUCHPAD_ERROR = None, str(err)
+    print(f"[hex-walkie] touchpad off: {err}", flush=True)
+
 MODE = Mode()
 WALKIE = Walkie()
 TOKEN = load_token()
@@ -532,6 +541,9 @@ class WalkieHandler(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
             self.send_json({"ok": False, "error": "Recording too long"}, 413)
             return
+        if self.path == "/api/live":
+            self.go_live()
+            return
         body = self.rfile.read(length)
         if len(body) < length:
             return  # the phone dropped off mid-upload; it will retry
@@ -544,6 +556,20 @@ class WalkieHandler(http.server.BaseHTTPRequestHandler):
         except Exception as e:
             print(f"[hex-walkie] {type(e).__name__}: {e}", flush=True)
             self.send_json({"ok": False, "error": f"Server error: {e}"}, 500)
+
+    def go_live(self):
+        """Turns this connection into the touchpad's two-way stream."""
+        self.close_connection = True
+        if not TOUCHPAD:
+            self.send_json({"ok": False, "error": f"Touchpad is off on the PC: {TOUCHPAD_ERROR}"}, 503)
+            return
+        self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.connection.settimeout(live.QUIET)
+        self.send_response(101)
+        self.send_header("Upgrade", "hex-walkie")
+        self.send_header("Connection", "Upgrade")
+        self.end_headers()
+        live.Live(TOUCHPAD, self.rfile, self.wfile).run()
 
     def route(self, body):
         if self.path == "/api/transcribe":

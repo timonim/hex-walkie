@@ -19,6 +19,8 @@ CASES = [
     ("close window", "zen", "?Close Zen Browser"), ("close this window please", "ghostty", "?Close Ghostty"),
     ("other window", "zen", "Previous window"), ("next window", "zen", "Next window"),
     ("window left", "zen", "Window left"), ("focus right", "zen", "Window right"),
+    ("window three", "zen", "Go to Ghostty"), ("go to the first window", "ghostty", "Go to Zen Browser"),
+    ("window nine", "zen", "!"),
     ("move window left", "zen", "Move window left"), ("full screen", "zen", "Toggle full screen"),
     ("maximize", "zen", "Toggle maximize"), ("make it wider", "zen", "Make window wider"),
     ("overview", "zen", "Toggle overview"), ("center the window", "zen", "Center window"),
@@ -67,7 +69,7 @@ class FakePC(c.PC):
 
     def __init__(self, focused):
         self.terminals = ("ghostty",)
-        self.windows = [{"id": str(i), "app_id": a, "title": t, "focused": focused in a} for i, (a, t) in enumerate(WINDOWS)]
+        self.windows = [{"id": str(i), "app_id": a, "title": t, "focused": focused in a, "workspace": "a", "column": i} for i, (a, t) in enumerate(WINDOWS)]
         self.focused = next(w for w in self.windows if w["focused"])
         self._apps = self.installed
 

@@ -28,9 +28,10 @@ public class MainActivity extends Activity {
     private TextView pc, status, heard, hint;
     private final Look.Button[] modes = new Look.Button[3];
     private Look.Button enable, retry, command, auto, confirm;
-    private LinearLayout ask;
+    private LinearLayout ask, act;
     private TalkPad pad;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable onChange = this::render;
     private final Runnable poll = new Runnable() {
         @Override public void run() { w.refresh(); handler.postDelayed(this, 10_000); }
     };
@@ -116,13 +117,19 @@ public class MainActivity extends Activity {
         ask.addView(look.new Button("Cancel", 15).corners(8, 36).colors(look.high, look.onSurface).tap(() -> w.cancelAsk()), no);
         root.addView(ask, below(10, 72));
 
-        command = look.new Button("Hold for a command", 17).corners(36, 36);
+        command = look.new Button("Hold for command", 16).corners(36, 8);
         Look.hold(command, new Look.Hold() {
             boolean mine;
             @Override public void down() { mine = w.start(true); }
             @Override public void up() { if (mine) w.stop(); }
         });
-        root.addView(command, below(10, 72));
+        act = row();
+        act.addView(command, new LinearLayout.LayoutParams(0, -1, 5));
+        LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, -1, 3);
+        right.leftMargin = dp(4);
+        act.addView(look.new Button("Touchpad", 16).corners(8, 36).colors(look.secondaryBox, look.onSecondaryBox)
+                .tap(() -> startActivity(new Intent(this, TouchActivity.class))), right);
+        root.addView(act, below(10, 72));
 
         LinearLayout keys = row();
         Look.Button enter = look.new Button("Enter", 15).colors(look.primary, look.onPrimary).tap(() -> w.enter());
@@ -150,7 +157,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onStart() {
         super.onStart();
-        w.listener = this::render;
+        w.listener = onChange;
         w.forgetOldStatus();
         render();
         handler.post(poll);
@@ -158,7 +165,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onStop() {
         super.onStop();
-        w.listener = null;
+        if (w.listener == onChange) w.listener = null; // the touchpad screen may have taken over
         handler.removeCallbacks(poll);
     }
 
@@ -189,7 +196,7 @@ public class MainActivity extends Activity {
         else pad.show(TalkPad.IDLE, "Hold to talk", look.primaryBox, look.onPrimaryBox);
         command.colors(commanding ? look.tertiary : look.tertiaryBox, commanding ? look.onTertiary : look.onTertiaryBox);
         ask.setVisibility(w.asking() ? View.VISIBLE : View.GONE);
-        command.setVisibility(w.asking() ? View.GONE : View.VISIBLE);
+        act.setVisibility(w.asking() ? View.GONE : View.VISIBLE);
         if (w.asking()) confirm.setText(w.askLabel);
 
         boolean on = w.prefs.getBoolean("autoSend", false);

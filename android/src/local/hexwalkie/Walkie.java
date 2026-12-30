@@ -21,6 +21,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.InetSocketAddress;
 import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -35,6 +36,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 import org.json.JSONObject;
@@ -488,7 +490,26 @@ final class Walkie {
 
     // ---- network ----
 
-    private static final class Unpaired extends Exception {
+    /** A connection for Live, already past the request. Not on the main thread. */
+    SSLSocket openLive() throws Exception {
+        loadPairing();
+        URL u = new URL(base);
+        SSLSocket s = (SSLSocket) tls.getSocketFactory().createSocket();
+        try {
+            s.setTcpNoDelay(true);
+            s.connect(new InetSocketAddress(u.getHost(), u.getPort()), 3000);
+            s.setSoTimeout(4000); // the PC says something every second
+            s.startHandshake(); // only the pinned certificate gets through
+            s.getOutputStream().write(("POST /api/live HTTP/1.1\r\nHost: " + u.getHost() + "\r\nX-Walkie-Token: " + token
+                    + "\r\nContent-Length: 0\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            return s;
+        } catch (Exception e) {
+            s.close();
+            throw e;
+        }
+    }
+
+    static final class Unpaired extends Exception {
         Unpaired(String m) { super(m); }
     }
 
