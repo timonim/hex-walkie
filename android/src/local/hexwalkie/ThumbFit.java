@@ -29,14 +29,6 @@ final class ThumbFit {
                 .putFloat("thumbTop", top).apply();
     }
 
-    /** How far a row at height y must stay from the far edge for the thumb to reach all of it. */
-    float farInset(float y, float width) {
-        if (!measured) return 0;
-        double d = radius * radius - (y - cy) * (y - cy);
-        float reach = d > 0 ? (float) Math.sqrt(d) : 0;
-        return Finger.clamp(right ? cx - reach : width - (cx + reach), 0, width * 0.28f);
-    }
-
     /** Least-squares circle through the sweep, or null if it doesn't look like a thumb's arc. */
     static ThumbFit from(List<float[]> pts, float width, Finger f) {
         int n = pts.size();

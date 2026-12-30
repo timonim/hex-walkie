@@ -17,7 +17,7 @@ final class Look {
     static final PathInterpolator BOUNCE = new PathInterpolator(0.42f, 1.67f, 0.21f, 0.90f);
     static final int BOUNCE_MS = 350;
 
-    final int surface, onSurface, dim, container, high, primary, onPrimary, primaryBox, onPrimaryBox,
+    final int surface, onSurface, dim, container, pad, high, primary, onPrimary, primaryBox, onPrimaryBox,
             secondaryBox, onSecondaryBox, tertiary, onTertiary, tertiaryBox, onTertiaryBox, errorBox, onErrorBox;
     private final Context c;
     private final boolean night;
@@ -29,6 +29,7 @@ final class Look {
         onSurface = pick(android.R.color.system_on_surface_light, android.R.color.system_on_surface_dark);
         dim = pick(android.R.color.system_on_surface_variant_light, android.R.color.system_on_surface_variant_dark);
         container = pick(android.R.color.system_surface_container_low_light, android.R.color.system_surface_container_low_dark);
+        pad = pick(android.R.color.system_surface_container_light, android.R.color.system_surface_container_dark);
         high = pick(android.R.color.system_surface_container_highest_light, android.R.color.system_surface_container_highest_dark);
         primary = pick(android.R.color.system_primary_light, android.R.color.system_primary_dark);
         onPrimary = pick(android.R.color.system_on_primary_light, android.R.color.system_on_primary_dark);

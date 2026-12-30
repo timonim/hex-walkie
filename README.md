@@ -8,7 +8,7 @@ Push-to-talk dictation from a phone (Galaxy S10e, LineageOS) into the focused wi
 - `touchpad.py`: the phone as a real multi-touch touchpad plus a few keys, through `/dev/uinput`. `live.py`: the open
   connection behind it, which also sends the phone the list of windows.
 - `index.html`: backup web client. Pair it by scanning `qr.png`.
-- `android/`: the phone app. `build.sh` builds it, `install.sh` installs and pairs it over USB.
+- `android/`: the phone app. `Fan.java` is the geometry of the arcs, `Pie.java` the hold-and-slide menu. `build.sh` builds it, `install.sh` installs and pairs it over USB.
 
 Bixby button: hold to talk, tap for Enter, double tap to cycle Auto, English, Hebrew.
 
@@ -20,18 +20,24 @@ While holding Bixby, the listening buzz gives the mode: short-long = Auto, one p
 After a double tap: short-long = Auto, one long = English, three quick = Hebrew.
 Auto detects the language of each clip (`lid.py`) and treats unsure ones as Hebrew. The mode is separate from the model
 selected in Hex, and the models it uses are set at the top of `server.py`.
-The app opens on the touchpad screen, made for one thumb: read at the top, touch at the bottom. The first time, sweep the
-thumb in an arc from the side edge to the bottom; the controls follow that arc, on that side (More > Fit to your thumb does it again).
+The app opens on the touchpad screen, made for one hand. Everything to touch lies on arcs around the thumb's joint: the
+windows at its reach, then the pad with the scroll strip at the side, then the keys. The palm's corner does nothing. The
+first time, sweep the thumb in an arc from the side edge to the bottom; that sets the size and the hand (More > Fit to my
+thumb does it again). The arcs stop 82 dp above the bottom, because Android takes downward swipes there.
 
-- Pad: touch it as a laptop touchpad. Hold still for a right click; tap, then hold and move, to drag. Two fingers scroll,
-  three slide the window strip (sideways) or switch workspace (up/down), four open the overview. Hold Volume Up and one
-  thumb counts as three.
-- Window bar: tap a window to go there, slide to walk through them, flick up or down for the next or previous workspace,
-  hold for all windows.
-- Rail at the edge: scrolls, and a flick keeps going.
-- Keys follow the focused app (terminal, browser, other). Ctrl, Shift, Alt and Super stay down until the next key.
-- After a dictation, the same keys offer Remove, Send and the other language, for 60 seconds and only in the same window.
-- Moon: dark pad. Triple tap Bixby: opens this screen, also from a dark, locked phone.
+- Pad: a laptop touchpad. Stretch to the end of your reach and stay, and the pointer keeps going. Tap, then hold and move,
+  to drag. Hold Volume Up and one thumb counts as three fingers.
+- Hold still, then slide: a menu around the thumb where only the direction counts. On the pad it follows the app (Copy is
+  always up-left, Paste up-right) and letting go without sliding is a right click. On a window: move, resize, full screen,
+  close. On the scroll strip: top, bottom, dark screen. On the dots key: dark, language, launcher, screenshot, More.
+- Window arc: sweep to walk through them, tap to go there, flick outward or inward for the next or previous workspace,
+  hold and let go for all windows.
+- Scroll strip: slide, flick, or keep circling to scroll without end; circle the other way to go back.
+- Keys: Enter, up for a new line. Backspace, left to delete words. Dots: slide to move the text cursor, tap for modifiers
+  and arrows. Ctrl, Shift, Alt and Super stay down until the next key.
+- For 20 seconds after a dictation a second arc offers Send, the other language and Remove. By voice it works for 60 seconds.
+  Only in the same window.
+- Triple tap Bixby: opens this screen, also from a dark, locked phone.
 
 Pointing by voice: "click", "double click", "right click", "copy this line". After dictating: "scratch that", "other language".
 "Remember this as work mode" saves the apps on this workspace as a command and "forget work mode" drops it. They are in

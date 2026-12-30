@@ -234,10 +234,11 @@ public class MainActivity extends Activity {
 
     private void gestures() {
         new AlertDialog.Builder(this).setTitle("All gestures").setPositiveButton("Close", null).setMessage(
-                "PAD\nTap: click\nHold still: right click\nTap, then hold and move: drag. You can lift your thumb briefly to move it back.\n"
+                "PAD\nStretch to the end of your reach and stay: the pointer keeps going\nTap: click\nHold still: right click\nHold still, then slide: copy, paste, tabs, undo and more. Slide back to cancel\nTap, then hold and move: drag. You can lift your thumb briefly to move it back.\n"
                 + "Hold Volume Up and slide: move the windows, or up and down for workspaces\nTwo to four fingers: as on a laptop\n\n"
-                + "SIDE STRIP\nSlide to scroll, flick to keep going\n\n"
-                + "WINDOW BAR\nSlide: walk through the windows\nTap: go to that one\nFlick up or down: next or previous workspace\nHold: see all windows\n\n"
+                + "SIDE STRIP\nSlide to scroll, flick to keep going\nKeep circling with the thumb: scroll without end\nHold, then slide up or down: jump to the top or bottom, or the dark screen\n\n"
+                + "WINDOW ARC\nSweep: walk through the windows\nTap: go to that one\nFlick outward or inward: next or previous workspace\nHold: see all windows\nHold one, then slide: move, resize, full screen, close\n\n"
+                + "KEYS\nEnter: slide up for a new line\n⌫: slide left to delete words\n• • •: slide to move the text cursor, hold for Dark, Language and more\n\n"
                 + "SIDE BUTTONS\nBixby: hold to dictate, tap for Enter, twice for language, three times to open the touchpad\n"
                 + "Volume Down: hold for a command, tap to confirm one\n\n"
                 + "SAY\n“Scratch that”, “other language”, “click”, “copy this line”, “remember this as work mode”, “what can I say”").show();
