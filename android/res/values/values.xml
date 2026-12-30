@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="service_description">Hold the Bixby button to talk to your PC. Only that button is used, and screen content is never read.</string>
+    <style name="App" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:colorAccent">#3b82f6</item>
+    </style>
+</resources>

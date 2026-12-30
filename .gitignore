@@ -1,0 +1,13 @@
+# Secrets and machine-specific identity
+token
+key.pem
+cert.pem
+qr.png
+android/signing.jks
+# Large or rebuildable
+phone-backup/
+toolchain/
+android/build/
+*.apk
+*.idsig
+__pycache__/

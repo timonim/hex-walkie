@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0d12" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>Hex Walkie</title>
+  <style>
+    :root {
+      --bg: #0b0d12;
+      --card: #151923;
+      --card2: #1c2230;
+      --border: #262e40;
+      --text: #f3f5f8;
+      --muted: #8b95a7;
+      --accent: #3b82f6;
+      --rec: #ef4444;
+      --ok: #22c55e;
+      --he: #a855f7;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overscroll-behavior: none; touch-action: manipulation;
+    }
+    .app {
+      display: flex; flex-direction: column; height: 100dvh; max-width: 480px;
+      margin: 0 auto; padding: 14px 14px calc(14px + env(safe-area-inset-bottom));
+      gap: 12px;
+    }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between;
+      background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+      padding: 10px 14px;
+    }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ok); }
+    .dot.off { background: var(--muted); }
+    .dot.busy { background: #f59e0b; }
+    .dot.rec { background: var(--rec); box-shadow: 0 0 12px var(--rec); }
+    .lang-pill {
+      border: 1px solid var(--border); background: var(--card2); color: var(--text);
+      border-radius: 999px; padding: 7px 14px; font-weight: 700; font-size: 14px;
+      cursor: pointer; display: flex; align-items: center; gap: 6px;
+    }
+    .lang-pill.he { border-color: var(--he); background: rgba(168,85,247,0.18); }
+    .lang-pill.en { border-color: var(--accent); background: rgba(59,130,246,0.18); }
+
+    .preview {
+      background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+      padding: 12px 14px; min-height: 76px; display: flex; flex-direction: column;
+      justify-content: center; gap: 4px;
+    }
+    .preview-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+    .preview-text { font-size: 16px; line-height: 1.35; word-break: break-word; color: var(--text); }
+    .preview-text.muted { color: var(--muted); font-size: 14px; }
+
+    .ptt-wrap { flex: 1; display: flex; align-items: stretch; }
+    .ptt {
+      flex: 1; border-radius: 28px; border: 2px solid var(--border);
+      background: radial-gradient(circle at 50% 35%, #232b3e 0%, #151923 75%);
+      color: var(--text); display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 12px;
+      cursor: pointer; touch-action: none; transition: transform 0.08s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+    }
+    .ptt:active, .ptt.recording {
+      transform: scale(0.98);
+      border-color: var(--rec);
+      background: radial-gradient(circle at 50% 35%, rgba(239,68,68,0.35) 0%, #1a1216 75%);
+      box-shadow: 0 0 36px rgba(239,68,68,0.28), inset 0 0 24px rgba(239,68,68,0.18);
+    }
+    .ptt.processing {
+      border-color: #f59e0b;
+      background: radial-gradient(circle at 50% 35%, rgba(245,158,11,0.25) 0%, #191712 75%);
+    }
+    .ptt-icon {
+      width: 72px; height: 72px; border-radius: 50%; background: rgba(255,255,255,0.06);
+      display: grid; place-items: center; font-size: 32px;
+    }
+    .ptt.recording .ptt-icon { background: rgba(239,68,68,0.28); }
+    .ptt-title { font-size: 22px; font-weight: 800; letter-spacing: 0.02em; }
+    .ptt-sub { font-size: 13px; color: var(--muted); }
+
+    .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .btn {
+      background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+      color: var(--text); padding: 15px 12px; font-size: 15px; font-weight: 700;
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+      cursor: pointer; transition: transform 0.06s ease, background 0.1s ease;
+    }
+    .btn[hidden] { display: none; }
+    .btn:active { transform: scale(0.97); background: var(--card2); }
+    .btn.send { background: rgba(34,197,94,0.16); border-color: rgba(34,197,94,0.45); color: #86efac; }
+    .btn.toggle-on { background: rgba(59,130,246,0.22); border-color: var(--accent); color: #93c5fd; }
+    .controls-row2 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+    .btn.sm { padding: 12px 8px; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="topbar">
+      <div class="brand">
+        <span id="dot" class="dot"></span>
+        <span>Hex Walkie</span>
+      </div>
+      <button id="langBtn" class="lang-pill" type="button">–</button>
+    </div>
+
+    <div class="preview">
+      <div id="statusLabel" class="preview-label">Ready · Hold button to talk</div>
+      <div id="previewText" class="preview-text muted">Tap &amp; hold below—audio transcribes on your PC and pastes automatically.</div>
+      <button id="retryBtn" class="btn sm" type="button" hidden>↻ Retry unsent recording</button>
+    </div>
+
+    <div class="ptt-wrap">
+      <button id="pttBtn" class="ptt" type="button">
+        <div class="ptt-icon">🎙️</div>
+        <div id="pttTitle" class="ptt-title">HOLD TO TALK</div>
+        <div id="pttSub" class="ptt-sub">Release to paste</div>
+      </button>
+    </div>
+
+    <div class="controls">
+      <button id="sendBtn" class="btn send" type="button">↵ Send (Enter)</button>
+      <button id="autoSendBtn" class="btn" type="button">Auto-Send: OFF</button>
+    </div>
+
+    <div class="controls-row2">
+      <button id="undoBtn" class="btn sm" type="button">↶ Undo</button>
+      <button id="clearBtn" class="btn sm" type="button">⌫ Clear</button>
+      <button id="pasteLastBtn" class="btn sm" type="button">📋 Paste Last</button>
+    </div>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const dot = $("dot"), langBtn = $("langBtn"), statusLabel = $("statusLabel"), previewText = $("previewText");
+    const pttBtn = $("pttBtn"), pttTitle = $("pttTitle"), pttSub = $("pttSub"), autoSendBtn = $("autoSendBtn"), retryBtn = $("retryBtn");
+
+    const store = {
+      get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+      set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+    };
+
+    // The QR code carries the pairing token after "#", which browsers never send to the server.
+    let token = store.get("hexWalkieToken") || "";
+    if (location.hash.length > 20) {
+      token = location.hash.slice(1);
+      store.set("hexWalkieToken", token);
+      history.replaceState(null, "", location.pathname);
+    }
+
+    let autoSend = store.get("hexWalkieAutoSend") === "1";
+    let stream = null, recorder = null, wakeLock = null, unsent = null;
+    let held = false, recording = false, busy = false, online = null;
+
+    const vibe = (p) => { if (navigator.vibrate) navigator.vibrate(p); };
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    function say(label, text) {
+      statusLabel.textContent = label;
+      if (text !== undefined) { previewText.textContent = text; previewText.classList.remove("muted"); }
+    }
+
+    function render() {
+      dot.className = "dot" + (recording ? " rec" : busy ? " busy" : online ? "" : " off");
+      pttBtn.classList.toggle("recording", recording);
+      pttBtn.classList.toggle("processing", busy);
+      pttTitle.textContent = recording ? "LISTENING…" : busy ? "TRANSCRIBING…" : "HOLD TO TALK";
+      pttSub.textContent = autoSend ? "Release to paste + Send" : "Release to paste";
+      autoSendBtn.textContent = autoSend ? "Auto-Send: ON" : "Auto-Send: OFF";
+      autoSendBtn.classList.toggle("toggle-on", autoSend);
+      retryBtn.hidden = !unsent || busy || recording;
+    }
+
+    function showLang(lang) {
+      const he = lang === "he" || lang === "iw";
+      langBtn.textContent = he ? "עברית ⇄" : lang ? lang.toUpperCase() + " ⇄" : "–";
+      langBtn.classList.toggle("he", he);
+      langBtn.classList.toggle("en", !!lang && !he);
+    }
+
+    async function api(path, opts = {}, timeoutMs = 20000) {
+      const r = await fetch(path, {
+        ...opts, headers: { ...opts.headers, "X-Walkie-Token": token }, signal: AbortSignal.timeout(timeoutMs),
+      });
+      const d = await r.json();
+      if (r.status === 401) say("Not paired", d.error);
+      return d;
+    }
+
+    async function refreshStatus() {
+      try {
+        const d = await api("/api/status", {}, 6000);
+        online = !!d.ok;
+        showLang(d.ok ? d.language : null);
+      } catch { online = false; showLang(null); }
+      render();
+    }
+
+    async function keepAwake() {
+      try { wakeLock = await navigator.wakeLock.request("screen"); } catch {}
+    }
+
+    async function startRecording(e) {
+      e.preventDefault();
+      if (held || recording || busy) return;
+      held = true;
+      try { pttBtn.setPointerCapture(e.pointerId); } catch {}
+      if (!wakeLock || wakeLock.released) keepAwake();
+      try {
+        if (!stream || !stream.active) {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true },
+          });
+        }
+        if (!held) { say("Mic ready · Hold button to talk"); return; } // released during the permission prompt
+        const mime = ["audio/webm;codecs=opus", "audio/webm"].find((m) => MediaRecorder.isTypeSupported(m));
+        const chunks = [], started = Date.now();
+        const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : {});
+        rec.ondataavailable = (ev) => { if (ev.data.size) chunks.push(ev.data); };
+        rec.onstop = () => {
+          recording = false;
+          if (Date.now() - started < 300 || !chunks.length) { say("Too short—hold while speaking"); render(); return; }
+          sendClip({ id: Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join(""),
+                     blob: new Blob(chunks, { type: rec.mimeType || "audio/webm" }), autoSend });
+        };
+        rec.start();
+        recorder = rec;
+        recording = true;
+        vibe(25);
+        say("Recording from phone mic…");
+      } catch (err) {
+        held = false;
+        say("Mic error", String(err.message || err));
+      }
+      render();
+    }
+
+    function stopRecording(e) {
+      if (e && e.preventDefault) e.preventDefault();
+      held = false;
+      if (recorder && recorder.state === "recording") { vibe(15); recorder.stop(); }
+    }
+
+    async function sendClip(clip) {
+      busy = true; render();
+      say("Sending to PC…");
+      let d = null, err = null;
+      for (let i = 0; i < 3 && !d; i++) {
+        if (i) { say(`Retrying (${i + 1}/3)…`); await sleep(1000 * i); }
+        try {
+          d = await api("/api/transcribe", {
+            method: "POST", body: clip.blob,
+            headers: { "Content-Type": clip.blob.type, "X-Auto-Send": clip.autoSend ? "1" : "0", "X-Clip-Id": clip.id },
+          }, 100000);
+        } catch (e) { err = e; }
+      }
+      busy = false;
+      online = !!d;
+      if (d && d.ok) {
+        vibe([15, 30, 15]);
+        say(`Pasted${d.auto_send ? " + Sent" : ""} in ${d.elapsed_ms} ms`, d.text);
+      } else if (d && d.code !== "unpaired") {
+        vibe([80, 60, 80]);
+        say(d.error || "Failed", d.text || "");
+      } else {
+        vibe([80, 60, 80]);
+        if (!d) say("Not sent—recording kept", String(err.message || err));
+      }
+      // Keep only what the PC never answered for.
+      if (!d || d.code === "unpaired") unsent = clip;
+      else if (unsent && unsent.id === clip.id) unsent = null;
+      render();
+    }
+
+    pttBtn.addEventListener("pointerdown", startRecording);
+    pttBtn.addEventListener("pointerup", stopRecording);
+    pttBtn.addEventListener("pointercancel", stopRecording);
+    pttBtn.addEventListener("contextmenu", (e) => e.preventDefault());
+    retryBtn.addEventListener("click", () => { if (unsent && !busy) sendClip(unsent); });
+
+    langBtn.addEventListener("click", async () => {
+      vibe(20);
+      say("Switching language…");
+      try {
+        const d = await api("/api/toggle-lang", { method: "POST", body: "" }, 30000);
+        if (d.ok) { showLang(d.language); say(`Active: ${d.model}`); }
+        else { say(d.error || "Couldn't switch language"); refreshStatus(); }
+      } catch { say("Can't reach the PC"); refreshStatus(); }
+    });
+
+    autoSendBtn.addEventListener("click", () => {
+      vibe(15);
+      autoSend = !autoSend;
+      store.set("hexWalkieAutoSend", autoSend ? "1" : "0");
+      render();
+    });
+
+    async function sendKey(action, label) {
+      vibe(20);
+      try {
+        const d = await api("/api/key", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
+        say(d.ok ? label : d.error || "Failed");
+      } catch { say("Can't reach the PC"); }
+    }
+    $("sendBtn").addEventListener("click", () => sendKey("enter", "Sent Enter ↵"));
+    $("undoBtn").addEventListener("click", () => sendKey("undo", "Sent Undo (Ctrl+Z)"));
+    $("clearBtn").addEventListener("click", () => sendKey("clear", "Sent Clear"));
+    $("pasteLastBtn").addEventListener("click", () => sendKey("paste-last", "Pasted last phone dictation"));
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) stopRecording();
+      else { keepAwake(); refreshStatus(); }
+    });
+    setInterval(() => { if (!document.hidden && !busy && !recording) refreshStatus(); }, 10000);
+    showLang(null);
+    render();
+    refreshStatus();
+  </script>
+</body>
+</html>

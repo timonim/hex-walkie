@@ -1,0 +1,408 @@
+#!/usr/bin/env python3
+"""Hex Walkie: receives phone audio, transcribes it with Hex, pastes it on this PC."""
+import collections
+import hmac
+import http.server
+import json
+import os
+import re
+import secrets
+import ssl
+import subprocess
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+HOST = "0.0.0.0"
+PORT = int(os.environ.get("HEX_WALKIE_PORT", "8765"))
+BASE_DIR = Path(__file__).resolve().parent
+TOKEN_FILE = BASE_DIR / "token"
+HEX_BIN = os.environ.get("HEX_WALKIE_HEX", "/home/you/.local/bin/hex")
+TOGGLE_BIN = os.environ.get("HEX_WALKIE_TOGGLE", "/home/you/.local/bin/hex-toggle-lang")
+HEX_SETTINGS = Path("/home/you/.local/share/hex/settings.json")
+
+MAX_BODY = 32 * 1024 * 1024
+SOCKET_TIMEOUT = 20
+
+# Terminals paste with Ctrl+Shift+V. Matched against the focused window's app id.
+TERMINALS = (
+    "ghostty", "kitty", "alacritty", "foot", "konsole", "wezterm", "gnome-terminal",
+    "ptyxis", "kgx", "org.gnome.console", "xterm", "tilix", "terminator", "warp", "rio",
+)
+
+
+CLIPBOARD = threading.Lock()  # held from saving the clipboard until it is restored
+
+
+class WalkieError(Exception):
+    """A failure whose message is shown on the phone."""
+
+
+def load_token() -> str:
+    try:
+        token = TOKEN_FILE.read_text().strip()
+        if len(token) >= 32:
+            return token
+    except FileNotFoundError:
+        pass
+    token = secrets.token_urlsafe(32)
+    fd = os.open(TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(token + "\n")
+    return token
+
+
+def run_cmd(cmd, timeout=30):
+    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+
+
+def run_checked(cmd, what, timeout=5):
+    try:
+        res = run_cmd(cmd, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise WalkieError(f"{what} timed out")
+    except OSError as e:
+        raise WalkieError(f"{what} failed: {e}")
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout).decode("utf-8", "replace").strip()[:200]
+        raise WalkieError(f"{what} failed: {detail or 'exit ' + str(res.returncode)}")
+    return res.stdout
+
+
+def get_hex_status():
+    """Unknown values are None, never a guess: the phone shows them as a dash."""
+    try:
+        data = json.loads(run_checked([HEX_BIN, "status", "--json"], "Hex status"))
+        model = data.get("model") or {}
+        return {
+            "ok": bool(model.get("id")),
+            "model": model.get("name"),
+            "model_id": model.get("id"),
+            "language": model.get("language"),
+            "preparing": model.get("preparing") is not None,
+        }
+    except (WalkieError, ValueError) as e:
+        return {"ok": False, "model": None, "model_id": None, "language": None,
+                "preparing": False, "error": str(e)}
+
+
+def toggle_language():
+    before = get_hex_status()["model_id"]
+    run_checked([TOGGLE_BIN], "Language switch", timeout=10)
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        st = get_hex_status()
+        if st["model_id"] and st["model_id"] != before and not st["preparing"]:
+            return st
+        time.sleep(0.2)
+    raise WalkieError("Hex didn't finish switching language")
+
+
+def apply_hex_replacements(text: str) -> str:
+    try:
+        cfg = json.loads(HEX_SETTINGS.read_text(encoding="utf-8"))
+        reps = cfg.get("dictation_processing", {}).get("default_mode", {}).get("replacements", [])
+        for r in reps:
+            phrase = (r.get("matched_phrase") or "").strip()
+            output = r.get("output") or ""
+            if phrase and output:
+                pattern = r"(?<!\w)" + re.escape(phrase) + r"(?!\w)"
+                text = re.sub(pattern, lambda _m, o=output: o, text, flags=re.IGNORECASE)
+    except Exception as e:
+        print(f"[hex-walkie] replacements skipped: {e}", flush=True)
+    return text
+
+
+def transcribe(body: bytes, ctype: str) -> str:
+    ext = next((e for k, e in (("wav", ".wav"), ("ogg", ".ogg"), ("mp4", ".mp4")) if k in ctype), ".webm")
+    with tempfile.TemporaryDirectory(prefix="hex-walkie-") as d:
+        src = os.path.join(d, "in" + ext)
+        with open(src, "wb") as f:
+            f.write(body)
+        if ext != ".wav":
+            # Android's MediaRecorder writes WebM without a duration; a WAV avoids surprises.
+            wav = os.path.join(d, "out.wav")
+            run_checked(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-ac", "1", "-ar", "16000", wav],
+                        "Audio conversion", timeout=30)
+            src = wav
+        try:
+            res = run_cmd([HEX_BIN, "transcribe", src, "--json"], timeout=90)
+        except subprocess.TimeoutExpired:
+            raise WalkieError("Hex took too long to transcribe")
+    out = res.stdout.decode("utf-8", "replace")
+    try:
+        parsed = json.loads(out[out.index("{"):])
+    except ValueError:
+        detail = res.stderr.decode("utf-8", "replace").strip()[-200:]
+        raise WalkieError(f"Hex gave no result: {detail or 'exit ' + str(res.returncode)}")
+    if parsed.get("status") == "error":
+        if parsed.get("code") == "no-speech":
+            raise WalkieError("No speech heard")
+        raise WalkieError(parsed.get("message") or "Hex couldn't transcribe that")
+    text = (parsed.get("text") or "").strip()
+    if not text:
+        raise WalkieError("No speech heard")
+    return text
+
+
+def set_clipboard(data: bytes, mime: str):
+    # wl-copy leaves a child serving the clipboard, so its pipes must not be captured.
+    res = subprocess.run(["wl-copy", "--type", mime], input=data, timeout=5,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if res.returncode != 0:
+        raise WalkieError("Couldn't set the PC clipboard")
+
+
+def save_clipboard():
+    """Current clipboard as (bytes, mime), or None if empty or not something we can restore."""
+    try:
+        types = run_cmd(["wl-paste", "--list-types"], timeout=2)
+        if types.returncode != 0:
+            return None
+        offered = types.stdout.decode("utf-8", "replace").split("\n")
+        if any("password" in t.lower() for t in offered):
+            return None
+        for mime in ("image/png", "text/plain;charset=utf-8", "text/plain"):
+            if mime in offered:
+                res = run_cmd(["wl-paste", "--no-newline", "--type", mime], timeout=3)
+                return (res.stdout, mime) if res.returncode == 0 and res.stdout else None
+    except (subprocess.TimeoutExpired, OSError):
+        pass
+    return None
+
+
+def focused_app():
+    """App id of the focused window; '' if nothing is focused, None if it can't be determined."""
+    try:
+        res = run_cmd(["umbriel", "focused-window"], timeout=2)
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    if res.returncode != 0:
+        return None
+    line = res.stdout.decode("utf-8", "replace").strip()
+    return line.lstrip("* ").split("\t")[0].strip().lower()
+
+
+JOIN_SECONDS = 60
+last_paste = None  # (app id, time) while the cursor is probably still right after our text
+
+
+def paste_text(text: str, auto_send: bool = False):
+    """Callers hold WALKIE.lock."""
+    global last_paste
+    app = focused_app()
+    follows = last_paste and app and last_paste[0] == app and time.monotonic() - last_paste[1] < JOIN_SECONDS
+    last_paste = None
+    if follows and text[0] not in ".,!?;:)":
+        text = " " + text
+    if app == "":
+        raise WalkieError("No window is focused on the PC")
+    keys = ["wtype", "-M", "ctrl", "-k", "v", "-m", "ctrl"]
+    if app and any(t in app for t in TERMINALS):
+        keys = ["wtype", "-M", "ctrl", "-M", "shift", "-k", "v", "-m", "shift", "-m", "ctrl"]
+    CLIPBOARD.acquire()
+    previous = None
+    try:
+        previous = save_clipboard()
+        set_clipboard(text.encode("utf-8"), "text/plain;charset=utf-8")
+        time.sleep(0.05)
+        run_checked(keys, "Paste")
+        if auto_send:
+            time.sleep(0.12)
+            run_checked(["wtype", "-k", "Return"], "Enter key")
+        else:
+            last_paste = (app, time.monotonic())
+    finally:
+        # Restored in the background so the phone gets its answer right away.
+        threading.Thread(target=restore_clipboard, args=(previous,), daemon=True).start()
+
+
+def restore_clipboard(previous):
+    """Releases CLIPBOARD, which paste_text acquired."""
+    try:
+        if previous:
+            time.sleep(0.6)  # let the app read the clipboard first
+            set_clipboard(*previous)
+    except (WalkieError, subprocess.TimeoutExpired, OSError) as e:
+        print(f"[hex-walkie] clipboard not restored: {e}", flush=True)
+    finally:
+        CLIPBOARD.release()
+
+
+KEY_ACTIONS = {
+    "enter": (["wtype", "-k", "Return"], "Enter key"),
+    "undo": (["wtype", "-M", "ctrl", "-k", "z", "-m", "ctrl"], "Undo"),
+    "clear": (["wtype", "-M", "ctrl", "-k", "a", "-m", "ctrl", "-k", "BackSpace"], "Clear"),
+}
+
+
+class Walkie:
+    """One job at a time, so two pastes can't interleave."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.last_text = None
+        self.done = collections.OrderedDict()  # clip id -> reply, so a retry never pastes twice
+
+    def dictate(self, body, ctype, auto_send, clip_id):
+        with self.lock:
+            if clip_id and clip_id in self.done:
+                return self.done[clip_id]
+            t0 = time.monotonic()
+            text = apply_hex_replacements(transcribe(body, ctype))
+            self.last_text = text
+            reply = {"ok": True, "text": text, "auto_send": auto_send}
+            try:
+                paste_text(text, auto_send)
+            except (WalkieError, subprocess.TimeoutExpired) as e:
+                reply = {"ok": False, "text": text, "error": f"Heard you, but not pasted: {e}"}
+            reply["elapsed_ms"] = int((time.monotonic() - t0) * 1000)
+            if clip_id:
+                self.done[clip_id] = reply
+                while len(self.done) > 50:
+                    self.done.popitem(last=False)
+            return reply
+
+    def key(self, action):
+        global last_paste
+        with self.lock:
+            if action != "paste-last":
+                last_paste = None  # Enter, Undo and Clear all move away from our text
+            if action == "paste-last":
+                if not self.last_text:
+                    raise WalkieError("Nothing dictated from the phone yet")
+                paste_text(self.last_text)
+            elif action in KEY_ACTIONS:
+                run_checked(*KEY_ACTIONS[action])
+            else:
+                raise WalkieError(f"Unknown action: {action}")
+        return {"ok": True, "action": action}
+
+    def toggle(self):
+        with self.lock:
+            return toggle_language()
+
+
+WALKIE = Walkie()
+TOKEN = load_token()
+
+
+class WalkieHandler(http.server.BaseHTTPRequestHandler):
+    timeout = SOCKET_TIMEOUT
+
+    def log_message(self, fmt, *args):
+        print(f"[hex-walkie] {self.address_string()} - {fmt % args}", flush=True)
+
+    def send_body(self, body, ctype, status=200):
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_json(self, payload, status=200):
+        self.send_body(json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                       "application/json; charset=utf-8", status)
+
+    def authorized(self):
+        # A custom header also stops other websites: browsers won't send it cross-origin.
+        given = self.headers.get("X-Walkie-Token", "")
+        if hmac.compare_digest(given.encode("utf-8", "replace"), TOKEN.encode()):
+            return True
+        self.close_connection = True
+        self.send_json({"ok": False, "code": "unpaired", "error": "Not paired. Scan the QR code on the PC."}, 401)
+        return False
+
+    def do_GET(self):
+        if self.path in ("/", "/index.html"):
+            self.send_body((BASE_DIR / "index.html").read_bytes(), "text/html; charset=utf-8")
+        elif self.path == "/api/status":
+            if self.authorized():
+                self.send_json(get_hex_status())
+        else:
+            self.send_json({"ok": False, "error": "not found"}, 404)
+
+    def do_POST(self):
+        if not self.authorized():
+            return
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            self.send_json({"ok": False, "error": "Length required"}, 411)
+            return
+        if not 0 <= length <= MAX_BODY:
+            self.close_connection = True
+            self.send_json({"ok": False, "error": "Recording too long"}, 413)
+            return
+        body = self.rfile.read(length)
+        if len(body) < length:
+            return  # the phone dropped off mid-upload; it will retry
+        try:
+            self.send_json(self.route(body))
+        except WalkieError as e:
+            self.send_json({"ok": False, "error": str(e)})
+        except OSError:
+            raise
+        except Exception as e:
+            print(f"[hex-walkie] {type(e).__name__}: {e}", flush=True)
+            self.send_json({"ok": False, "error": f"Server error: {e}"}, 500)
+
+    def route(self, body):
+        if self.path == "/api/transcribe":
+            if len(body) < 100:
+                raise WalkieError("Recording too short")
+            return WALKIE.dictate(
+                body,
+                (self.headers.get("Content-Type") or "audio/webm").lower(),
+                self.headers.get("X-Auto-Send", "0") == "1",
+                self.headers.get("X-Clip-Id", "")[:64],
+            )
+        if self.path == "/api/toggle-lang":
+            return WALKIE.toggle()
+        if self.path == "/api/key":
+            try:
+                action = json.loads(body).get("action", "")
+            except (ValueError, AttributeError):
+                raise WalkieError("Bad request")
+            return WALKIE.key(action)
+        raise WalkieError("Not found")
+
+
+class WalkieServer(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 32
+
+    def __init__(self, addr, handler, ctx):
+        self.ctx = ctx
+        super().__init__(addr, handler)
+
+    def process_request_thread(self, request, client_address):
+        # Handshake here, not in accept(), so a stalled client only holds its own thread.
+        try:
+            request.settimeout(SOCKET_TIMEOUT)
+            request = self.ctx.wrap_socket(request, server_side=True)
+        except (OSError, ValueError):
+            self.shutdown_request(request)
+            return
+        super().process_request_thread(request, client_address)
+
+    def handle_error(self, request, client_address):
+        print(f"[hex-walkie] {client_address[0]} connection dropped", flush=True)
+
+
+def main():
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_cert_chain(certfile=str(BASE_DIR / "cert.pem"), keyfile=str(BASE_DIR / "key.pem"))
+    server = WalkieServer((HOST, PORT), WalkieHandler, ctx)
+    print(f"[hex-walkie] Listening on https://{HOST}:{PORT}", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
