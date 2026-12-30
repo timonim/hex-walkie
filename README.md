@@ -6,8 +6,11 @@ Push-to-talk dictation from a phone (Galaxy S10e, LineageOS) into the focused wi
 - `index.html`: backup web client. Pair it by scanning `qr.png`.
 - `android/`: the phone app. `build.sh` builds it, `install.sh` installs and pairs it over USB.
 
-Bixby button: hold to talk, tap for Enter, double tap to switch language (one long buzz = English, three quick = Hebrew).
-While holding, the listening buzz gives the language: one pulse = English, two = Hebrew, one long = unknown.
+Bixby button: hold to talk, tap for Enter, double tap to cycle Auto, English, Hebrew.
+While holding, the listening buzz gives the mode: short-long = Auto, one pulse = English, two = Hebrew, one long = unknown.
+After a double tap: short-long = Auto, one long = English, three quick = Hebrew.
+Auto detects the language of each clip (`lid.py`) and treats unsure ones as Hebrew. The mode is separate from the model
+selected in Hex, and the models it uses are set at the top of `server.py`.
 Working with the screen off needs root; a LineageOS update can remove it.
 
 Dictations go through Hex's own clean-up, which needs `hex settings set labs.api_processing true`. If Hex can't do it,

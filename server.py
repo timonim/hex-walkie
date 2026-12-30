@@ -16,14 +16,20 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import lid
+
 HOST = "0.0.0.0"
 PORT = int(os.environ.get("HEX_WALKIE_PORT", "8765"))
 BASE_DIR = Path(__file__).resolve().parent
 TOKEN_FILE = BASE_DIR / "token"
 HEX_BIN = os.environ.get("HEX_WALKIE_HEX", "/home/you/.local/bin/hex")
-TOGGLE_BIN = os.environ.get("HEX_WALKIE_TOGGLE", "/home/you/.local/bin/hex-toggle-lang")
 HEX_SETTINGS = Path("/home/you/.local/share/hex/settings.json")
 HEX_API = Path(os.environ.get("HEX_WALKIE_API", "/home/you/.local/share/hex/local-api.json"))
+
+MODE_FILE = BASE_DIR / "mode"
+MODELS = {"en": "parakeet_unified_en", "he": "ivrit_whisper_large_v3_turbo"}
+MODE_NAMES = {"auto": "Auto (English or Hebrew)", "en": "English", "he": "Hebrew"}
+SURE = 0.05  # detector confidence below which it is as good as guessing
 
 MAX_BODY = 32 * 1024 * 1024
 SOCKET_TIMEOUT = 20
@@ -40,6 +46,11 @@ CLIPBOARD = threading.Lock()  # held from saving the clipboard until it is resto
 
 class WalkieError(Exception):
     """A failure whose message is shown on the phone."""
+
+
+class NoSpeech(WalkieError):
+    def __init__(self):
+        super().__init__("No speech heard")
 
 
 def load_token() -> str:
@@ -73,33 +84,60 @@ def run_checked(cmd, what, timeout=5):
     return res.stdout
 
 
-def get_hex_status():
+class Mode:
+    """What the phone dictates in: "auto", "en" or "he". Separate from the model selected in Hex."""
+
+    CYCLE = ("auto", "en", "he")
+
+    def __init__(self):
+        try:
+            self.detector = lid.Detector()
+        except (OSError, RuntimeError) as e:
+            print(f"[hex-walkie] Auto mode off, no language detector: {e}", flush=True)
+            self.detector = None
+        try:
+            saved = MODE_FILE.read_text().strip()
+        except OSError:
+            saved = "auto"
+        self.current = saved if saved in self.available() else self.available()[0]
+
+    def available(self):
+        return self.CYCLE if self.detector else self.CYCLE[1:]
+
+    def next(self):
+        modes = self.available()
+        self.current = modes[(modes.index(self.current) + 1) % len(modes)]
+        try:
+            MODE_FILE.write_text(self.current + "\n")
+        except OSError as e:
+            print(f"[hex-walkie] mode not saved: {e}", flush=True)
+
+    def pick(self, path):
+        """Returns (language, sure) for a clip."""
+        if self.current != "auto":
+            return self.current, True
+        guess, p = None, 0.0
+        try:
+            guess, p = self.detector.detect(lid.louder(lid.load(path)[:60 * 16000]))
+        except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+            print(f"[hex-walkie] detection failed: {e}", flush=True)
+        if guess and p >= SURE:
+            language, sure = guess, True
+        else:
+            # Unsure clips were Hebrew 86 times out of 97 in tests. The Hebrew model also copes with
+            # English, while the English one turns Hebrew into nonsense.
+            language, sure = "he", False
+        print(f"[hex-walkie] heard {guess} {p:.0%}, using {language}", flush=True)
+        return language, sure
+
+
+def get_status():
     """Unknown values are None, never a guess: the phone shows them as a dash."""
     try:
-        data = json.loads(run_checked([HEX_BIN, "status", "--json"], "Hex status"))
-        model = data.get("model") or {}
-        return {
-            "ok": bool(model.get("id")),
-            "model": model.get("name"),
-            "model_id": model.get("id"),
-            "language": model.get("language"),
-            "preparing": model.get("preparing") is not None,
-        }
+        json.loads(run_checked([HEX_BIN, "status", "--json"], "Hex status"))
     except (WalkieError, ValueError) as e:
-        return {"ok": False, "model": None, "model_id": None, "language": None,
-                "preparing": False, "error": str(e)}
-
-
-def toggle_language():
-    before = get_hex_status()["model_id"]
-    run_checked([TOGGLE_BIN], "Language switch", timeout=10)
-    deadline = time.monotonic() + 15
-    while time.monotonic() < deadline:
-        st = get_hex_status()
-        if st["model_id"] and st["model_id"] != before and not st["preparing"]:
-            return st
-        time.sleep(0.2)
-    raise WalkieError("Hex didn't finish switching language")
+        return {"ok": False, "model": None, "language": None, "error": str(e)}
+    return {"ok": True, "language": MODE.current, "model": MODE_NAMES[MODE.current]}
 
 
 def apply_hex_replacements(text: str) -> str:
@@ -143,7 +181,30 @@ def process_text(raw: str) -> str:
     return apply_hex_replacements(raw)
 
 
-def transcribe(body: bytes, ctype: str) -> str:
+def hex_transcribe(path: str, language: str) -> str:
+    try:
+        res = run_cmd([HEX_BIN, "transcribe", path, "--model", MODELS[language], "--language", language, "--json"],
+                      timeout=90)
+    except subprocess.TimeoutExpired:
+        raise WalkieError("Hex took too long to transcribe")
+    out = res.stdout.decode("utf-8", "replace")
+    try:
+        parsed = json.loads(out[out.index("{"):])
+    except ValueError:
+        detail = res.stderr.decode("utf-8", "replace").strip()[-200:]
+        raise WalkieError(f"Hex gave no result: {detail or 'exit ' + str(res.returncode)}")
+    if parsed.get("status") == "error":
+        if parsed.get("code") == "no-speech":
+            raise NoSpeech()
+        raise WalkieError(parsed.get("message") or "Hex couldn't transcribe that")
+    text = (parsed.get("text") or "").strip()
+    if not text:
+        raise NoSpeech()
+    return text
+
+
+def transcribe(body: bytes, ctype: str):
+    """Returns (raw text, language)."""
     ext = next((e for k, e in (("wav", ".wav"), ("ogg", ".ogg"), ("mp4", ".mp4")) if k in ctype), ".webm")
     with tempfile.TemporaryDirectory(prefix="hex-walkie-") as d:
         src = os.path.join(d, "in" + ext)
@@ -155,24 +216,14 @@ def transcribe(body: bytes, ctype: str) -> str:
             run_checked(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-ac", "1", "-ar", "16000", wav],
                         "Audio conversion", timeout=30)
             src = wav
+        language, sure = MODE.pick(src)
         try:
-            res = run_cmd([HEX_BIN, "transcribe", src, "--json"], timeout=90)
-        except subprocess.TimeoutExpired:
-            raise WalkieError("Hex took too long to transcribe")
-    out = res.stdout.decode("utf-8", "replace")
-    try:
-        parsed = json.loads(out[out.index("{"):])
-    except ValueError:
-        detail = res.stderr.decode("utf-8", "replace").strip()[-200:]
-        raise WalkieError(f"Hex gave no result: {detail or 'exit ' + str(res.returncode)}")
-    if parsed.get("status") == "error":
-        if parsed.get("code") == "no-speech":
-            raise WalkieError("No speech heard")
-        raise WalkieError(parsed.get("message") or "Hex couldn't transcribe that")
-    text = (parsed.get("text") or "").strip()
-    if not text:
-        raise WalkieError("No speech heard")
-    return text
+            return hex_transcribe(src, language), language
+        except NoSpeech:
+            if sure:
+                raise
+            other = "en" if language == "he" else "he"
+            return hex_transcribe(src, other), other
 
 
 def set_clipboard(data: bytes, mime: str):
@@ -279,13 +330,15 @@ class Walkie:
             if clip_id and clip_id in self.done:
                 return self.done[clip_id]
             t0 = time.monotonic()
-            text = process_text(transcribe(body, ctype))
+            raw, language = transcribe(body, ctype)
+            text = process_text(raw)
             self.last_text = text
             reply = {"ok": True, "text": text, "auto_send": auto_send}
             try:
                 paste_text(text, auto_send)
             except (WalkieError, subprocess.TimeoutExpired) as e:
                 reply = {"ok": False, "text": text, "error": f"Heard you, but not pasted: {e}"}
+            reply["language"] = language
             reply["elapsed_ms"] = int((time.monotonic() - t0) * 1000)
             if clip_id:
                 self.done[clip_id] = reply
@@ -310,9 +363,11 @@ class Walkie:
 
     def toggle(self):
         with self.lock:
-            return toggle_language()
+            MODE.next()
+            return get_status()
 
 
+MODE = Mode()
 WALKIE = Walkie()
 TOKEN = load_token()
 
@@ -352,7 +407,7 @@ class WalkieHandler(http.server.BaseHTTPRequestHandler):
             self.send_body((BASE_DIR / "index.html").read_bytes(), "text/html; charset=utf-8")
         elif self.path == "/api/status":
             if self.authorized():
-                self.send_json(get_hex_status())
+                self.send_json(get_status())
         else:
             self.send_json({"ok": False, "error": "not found"}, 404)
 

@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent), str(HERE)]
 sys.dont_write_bytecode = True
 import server  # noqa: E402
-from lid import Detector, load  # noqa: E402
+from lid import Detector, load, louder  # noqa: E402
 
 CLIPS = HERE / "clips"
 # language that should be detected, kind, what to say
@@ -109,11 +109,6 @@ class Trial:
 
     def toggle(self):
         raise server.WalkieError("Trial running: no need to switch")
-
-
-def louder(pcm):
-    peak = max((abs(x) for x in pcm), default=0) or 1
-    return array.array("f", (x * 0.9 / peak for x in pcm))
 
 
 def score():

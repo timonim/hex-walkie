@@ -178,7 +178,7 @@
 
     function showLang(lang) {
       const he = lang === "he" || lang === "iw";
-      langBtn.textContent = he ? "עברית ⇄" : lang ? lang.toUpperCase() + " ⇄" : "–";
+      langBtn.textContent = lang === "auto" ? "Auto ⇄" : he ? "עברית ⇄" : lang ? lang.toUpperCase() + " ⇄" : "–";
       langBtn.classList.toggle("he", he);
       langBtn.classList.toggle("en", !!lang && !he);
     }
@@ -263,7 +263,7 @@
       online = !!d;
       if (d && d.ok) {
         vibe([15, 30, 15]);
-        say(`Pasted${d.auto_send ? " + Sent" : ""} in ${d.elapsed_ms} ms`, d.text);
+        say(`Pasted${d.auto_send ? " + Sent" : ""}${d.language === "he" ? " (Hebrew)" : d.language === "en" ? " (English)" : ""} in ${d.elapsed_ms} ms`, d.text);
       } else if (d && d.code !== "unpaired") {
         vibe([80, 60, 80]);
         say(d.error || "Failed", d.text || "");

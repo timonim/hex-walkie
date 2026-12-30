@@ -228,7 +228,7 @@ final class Walkie {
                 String heard = r.isNull("text") ? null : r.optString("text");
                 if (r.optBoolean("ok")) {
                     buzz(20);
-                    say((autoSend ? "Pasted + sent in " : "Pasted in ") + r.optInt("elapsed_ms") + " ms", heard);
+                    say((autoSend ? "Pasted + sent" : "Pasted") + languageLabel(r.optString("language")) + " in " + r.optInt("elapsed_ms") + " ms", heard);
                 } else {
                     buzzFail();
                     say(r.optString("error", "The PC reported a failure"), heard);
@@ -316,7 +316,7 @@ final class Walkie {
                 if (r.optBoolean("ok")) {
                     applyStatus(r);
                     String lang = r.optString("language");
-                    if (isHebrew(lang)) buzzHebrew(); else buzzEnglish();
+                    if (AUTO.equals(lang)) buzzAuto(); else if (isHebrew(lang)) buzzHebrew(); else buzzEnglish();
                     say("Active: " + r.optString("model"), null);
                 } else {
                     buzzFail();
@@ -425,15 +425,21 @@ final class Walkie {
 
     private void buzz(long ms) { vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE)); }
     private void buzzFail() { vibrate(VibrationEffect.createWaveform(new long[] {0, 120, 90, 120}, -1)); }
+    static final String AUTO = "auto";
+    private static String languageLabel(String lang) {
+        return isHebrew(lang) ? " (Hebrew)" : "en".equals(lang) ? " (English)" : "";
+    }
     static boolean isHebrew(String lang) { return "he".equals(lang) || "iw".equals(lang); }
 
-    /** One pulse for English, two for Hebrew, one long if the language is unknown. */
+    /** One pulse for English, two for Hebrew, short-long for Auto, one long if the language is unknown. */
     private void buzzListening() {
         String lang = language;
         if (lang == null) buzz(400);
+        else if (AUTO.equals(lang)) vibrate(VibrationEffect.createWaveform(new long[] {0, 30, 70, 130}, -1));
         else if (isHebrew(lang)) vibrate(VibrationEffect.createWaveform(new long[] {0, 40, 90, 40}, -1));
         else buzz(40);
     }
+    private void buzzAuto() { vibrate(VibrationEffect.createWaveform(new long[] {0, 60, 90, 300}, -1)); } // short, long
     private void buzzEnglish() { buzz(300); } // one long
     private void buzzHebrew() { vibrate(VibrationEffect.createWaveform(new long[] {0, 50, 70, 50, 70, 50}, -1)); } // three quick
     private void vibrate(VibrationEffect e) {

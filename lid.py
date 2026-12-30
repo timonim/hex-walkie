@@ -1,4 +1,8 @@
-"""Spoken language detection (English or Hebrew) with tinylid from TinyASR."""
+"""Spoken language detection (English or Hebrew) with tinylid from TinyASR.
+
+lid/ holds github.com/dkaraush/tinyasr at c2e03f2 (Apache-2.0): its models, unpacked, and the library built with
+`cargo rustc --release --features c-api --crate-type cdylib`.
+"""
 import array
 import ctypes
 import subprocess
@@ -34,6 +38,12 @@ class Detector:
         if r < 0:
             raise RuntimeError("detection failed")
         return (lang.value.decode(), p.value) if r == 1 else (None, 0.0)
+
+
+def louder(pcm: array.array) -> array.array:
+    """Whispers are too quiet for the speech filter as they are."""
+    peak = max(map(abs, pcm), default=0) or 1
+    return array.array("f", (x * 0.9 / peak for x in pcm))
 
 
 def load(path) -> array.array:
