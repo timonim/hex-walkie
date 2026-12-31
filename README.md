@@ -2,6 +2,10 @@
 
 Push-to-talk dictation from a phone (Galaxy S10e, LineageOS) into the focused window on this PC, transcribed by Hex.
 
+[![Hex Walkie: talk, tap and switch windows on the PC from the phone](docs/demo.webp)](docs/demo.mp4)
+
+[Watch the whole demo with sound](docs/demo.mp4) (69 seconds). Real recordings of the app; the voice is computer-generated.
+
 - `server.py`: HTTPS server on port 8765. Runs as the `hex-walkie` systemd user service.
 - `commands.py`: spoken commands. `RULES` is the full list, `ALIASES` and `SITES` hold extra names. `test_commands.py` checks them.
 - `pointer.py`: virtual scroll wheel, needs `/dev/uinput` (the `input` group) and python-evdev.
