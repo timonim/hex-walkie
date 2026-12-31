@@ -91,3 +91,8 @@ come from its `umbriel` command), Hex with the models named in `MODELS` in `serv
 to `/dev/uinput`. The phone needs Android 14 or later and a USB cable for `install.sh`. The Bixby button is
 particular to Samsung phones, but the Talk key does the same on any; working with the screen off needs root.
 Never pass on `token`, `key.pem`, `android/signing.jks` or an installed app's data: whoever has the token controls the PC.
+
+## Licence
+
+MIT, see `LICENSE`. The language detection in `lid/` comes from [TinyASR](https://github.com/dkaraush/tinyasr) and stays under
+its own licence, Apache 2.0 (`lid/LICENSE`).
