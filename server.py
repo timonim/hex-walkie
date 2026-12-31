@@ -8,6 +8,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import ssl
 import subprocess
@@ -27,9 +28,9 @@ HOST = "0.0.0.0"
 PORT = int(os.environ.get("HEX_WALKIE_PORT", "8765"))
 BASE_DIR = Path(__file__).resolve().parent
 TOKEN_FILE = BASE_DIR / "token"
-HEX_BIN = os.environ.get("HEX_WALKIE_HEX", "/home/you/.local/bin/hex")
-HEX_SETTINGS = Path("/home/you/.local/share/hex/settings.json")
-HEX_API = Path(os.environ.get("HEX_WALKIE_API", "/home/you/.local/share/hex/local-api.json"))
+HEX_BIN = os.environ.get("HEX_WALKIE_HEX", shutil.which("hex") or str(Path.home() / ".local/bin/hex"))
+HEX_SETTINGS = Path.home() / ".local/share/hex/settings.json"
+HEX_API = Path(os.environ.get("HEX_WALKIE_API", Path.home() / ".local/share/hex/local-api.json"))
 
 MODE_FILE = BASE_DIR / "mode"
 MODELS = {"en": "parakeet_unified_en", "he": "ivrit_whisper_large_v3_turbo"}

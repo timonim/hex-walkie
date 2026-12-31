@@ -5,11 +5,12 @@ final class Motion {
     // Pixels per millimetre: fine enough for a small button when slow, across a 2560 pixel screen in one swipe when fast.
     private static final float FINE = 8.5f, COARSE = 60, SLOW = 16, QUICK = 130; // the last two in mm per second
     private static final float COAST_MS = 105, COAST_FROM = 900, COAST_MAX = 6500; // pixels per second
-    float scale = 1; // the speed slider
+    private static final float DEFAULT = 1.83f; // tuned by hand on a 2560 pixel screen
+    float scale = DEFAULT;
     float vx, vy; // pixels per second
     private float mmps;
 
-    static float scale(int slider) { return (float) Math.pow(2, slider / 100f); }
+    static float scale(float chosen) { return DEFAULT * chosen; }
     static float gain(float mmps) {
         float t = Math.max(0, Math.min(1, (mmps - SLOW) / (QUICK - SLOW)));
         return FINE + (COARSE - FINE) * t;

@@ -41,7 +41,8 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
     private Live live;
     private ThumbFit fit;
     private FrameLayout frame;
-    private LinearLayout info;
+    private Words words;
+    private KeyArc ring; // around the pad: what is rarely needed, and what is so now
     private KeyArc extra, main; // extra shows only when there is something to ask or offer
     private Fan fan;
     private View cover, fitting;
@@ -52,8 +53,7 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
     private Pie pie;
     private AppGrid grid;
     private String pieWindow; // the one the pie is about; null means the focused one
-    private TextView status, heard, state, hint;
-    private Look.Button warning, dark, more;
+    private static final String HINT = "Hold Talk and speak.\nTap, then touch and move: drag.\nHold Apps, then slide: any open app.\nSlide on T3: other threads.\nSlide on Go: other replies.";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final boolean[] latched = new boolean[KEYS];
     private String problem = "Connecting…"; // null while connected
@@ -61,7 +61,7 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
     private JSONArray everywhere = new JSONArray(); // on every workspace
     private final List<String> recent = new ArrayList<>(); // ids of windows, the last one used first
     private String kind; // of the focused window; null while unknown
-    private String oldStatus, builtA, builtB; // status from before this screen opened; what the rows were built from
+    private String oldStatus, builtA, builtB, builtRing; // status from before this screen opened; what the rows were built from
     private boolean second, blind, chord, chordUsed;
     private int touches;
     private WifiManager.WifiLock wifi;
@@ -82,38 +82,9 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
         frame.setBackgroundColor(look.surface);
         frame.setOnApplyWindowInsetsListener((v, in) -> {
             Insets i = in.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout());
-            info.setPadding(dp(20), i.top + dp(10), dp(20), dp(8));
+            words.cutout(i.top);
             return WindowInsets.CONSUMED;
         });
-
-        info = column();
-        state = look.label(13, 600, look.dim);
-        info.addView(state);
-        status = look.label(15, 600, look.dim);
-        info.addView(status, below(6, -2));
-        heard = look.label(22, 500, look.onSurface);
-        heard.setMaxLines(5);
-        heard.setEllipsize(TextUtils.TruncateAt.END);
-        heard.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
-        info.addView(heard, below(4, 0));
-        ((LinearLayout.LayoutParams) heard.getLayoutParams()).weight = 1;
-        hint = look.label(15, 500, look.dim);
-        hint.setText("Tap: click. Tap, then touch and move: drag.\nHold Apps, then slide: go to any app.\nT3: go to T3 Code. Slide up or down: threads.\nGo: tells T3 to go ahead. Slide: more replies.");
-        hint.setLineSpacing(dp(4), 1);
-        info.addView(hint, below(4, -2));
-        info.setOnClickListener(v -> { if (blind) blind(false); });
-        LinearLayout tools = new LinearLayout(this);
-        dark = look.new Button("Dark", 14).corners(22, 8).colors(look.high, look.onSurface).tap(() -> blind(true));
-        more = look.new Button("More", 14).corners(8, 22).colors(look.high, look.onSurface).tap(() -> startActivity(new Intent(this, MainActivity.class)));
-        warning = look.new Button("", 14).colors(look.errorBox, look.onErrorBox);
-        tools.addView(dark, new LinearLayout.LayoutParams(dp(76), -1));
-        LinearLayout.LayoutParams next = new LinearLayout.LayoutParams(dp(76), -1);
-        next.leftMargin = dp(3);
-        tools.addView(more, next);
-        LinearLayout.LayoutParams rest = new LinearLayout.LayoutParams(0, -1, 1);
-        rest.leftMargin = rest.rightMargin = dp(8);
-        tools.addView(warning, rest);
-        info.addView(tools, below(6, dp(44)));
 
         pad = new PadView(this, look, this);
         // Over the pad, so that a palm touching beside it blocks nothing and never counts as the pad's second finger.
@@ -126,14 +97,21 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
         });
         frame.addView(pad);
         frame.addView(palm);
-        frame.addView(info, new FrameLayout.LayoutParams(-1, dp(150)));
+        words = new Words(this, look, w);
+        words.setOnTouchListener((v, e) -> { // only a way back from the dark; otherwise it is for reading
+            if (!blind || !words.covers(e.getX(), e.getY())) return false;
+            if (e.getActionMasked() == MotionEvent.ACTION_UP) blind(false);
+            return true;
+        });
+        frame.addView(words);
         rail = new RailView(this, look, this::touches, this);
         bar = new WindowBar(this, look, this);
         extra = new KeyArc(this, look);
         main = new KeyArc(this, look);
+        ring = new KeyArc(this, look);
         talk = new TalkPad(this, look, w);
         talk.setOnTouchListener(this::talkTouch);
-        for (View v : new View[] {talk, rail, bar, extra, main}) frame.addView(v);
+        for (View v : new View[] {talk, rail, bar, ring, extra, main}) frame.addView(v);
         bar.setVisibility(View.GONE);
         cover = new View(this); // takes no touches, so everything under it keeps working
         cover.setBackgroundColor(Color.BLACK);
@@ -163,7 +141,9 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
         int width = frame.getWidth(), height = frame.getHeight();
         if (width == 0) return;
         fan = Fan.of(fit, width, height, look.dp(1));
-        info.getLayoutParams().height = (int) (fan.cy - fan.reach) - dp(Fan.BAR_DP + 8);
+        float out = fan.reach + dp(Fan.BAR_DP + 3);
+        ring.place(fan, out, out + dp(44));
+        words.place(fan, out + dp(47));
         bar.place(fan, fan.reach + dp(3), fan.reach + dp(Fan.BAR_DP));
         float deep = fan.reach - fan.near;
         float r = fan.near + Math.max(dp(10), Math.min(deep * 0.28f, deep - dp(163))); // at least 110 dp for the pad
@@ -176,16 +156,32 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
         at.leftMargin = Math.round(h[0] - big);
         at.topMargin = Math.round(h[1] - big);
         talk.setLayoutParams(at);
-        LinearLayout tools = (LinearLayout) dark.getParent();
-        tools.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        tools.setGravity(fit.right ? Gravity.END : Gravity.START);
-        tools.removeView(warning);
-        tools.addView(warning, fit.right ? 0 : 2);
         frame.setSystemGestureExclusionRects(List.of(new android.graphics.Rect(0, 0, width, height))); // no "back" from the edges
-        builtA = builtB = null;
+        builtA = builtB = builtRing = null;
         render();
-        info.requestLayout();
+        unfold();
     }
+
+    /** Everything opens out from the thumb's joint, once, when the screen is first shown. */
+    private void unfold() {
+        if (unfolded) return;
+        unfolded = true;
+        View[] outward = {talk, main, pad, rail, ring, words};
+        for (int i = 0; i < outward.length; i++) {
+            View v = outward[i];
+            FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) v.getLayoutParams();
+            v.setPivotX(fan.cx - p.leftMargin);
+            v.setPivotY(fan.cy - p.topMargin);
+            v.setScaleX(0.86f);
+            v.setScaleY(0.86f);
+            v.setAlpha(0);
+            v.animate().scaleX(1).scaleY(1).setStartDelay(i * 35).setDuration(420).setInterpolator(Look.BOUNCE).start();
+            android.animation.ObjectAnimator show = android.animation.ObjectAnimator.ofFloat(v, View.ALPHA, 0, 1).setDuration(160);
+            show.setStartDelay(i * 35);
+            show.start();
+        }
+    }
+    private boolean unfolded;
 
     /** The pad takes what the keys leave. */
     private void placePad() {
@@ -241,6 +237,7 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
         blind = on;
         cover.setVisibility(on ? View.VISIBLE : View.GONE);
         bar.setVisibility(on ? View.VISIBLE : View.GONE);
+        ring.setVisibility(on ? View.GONE : View.VISIBLE);
         main.setVisibility(on ? View.GONE : View.VISIBLE); // no keys to hit by accident, and a bigger pad
         render();
         WindowManager.LayoutParams p = getWindow().getAttributes();
@@ -429,8 +426,25 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
             }
             k.add(key("Tab", TAB, 1));
             k.add(key("Esc", ESC, 1));
-            k.add(windowKey());
+            k.add(windowKey("Window", 1.3f));
         }
+        return k;
+    }
+
+    /** Around the pad. The window in front, where a dictation will go, and the language say what is true now, or a dash. */
+    private List<KeyArc.Key> ringKeys() {
+        List<KeyArc.Key> k = new ArrayList<>();
+        k.add(act("More", 1, () -> startActivity(new Intent(this, MainActivity.class))));
+        k.add(act("Dark", 1, () -> blind(true)));
+        int unsent = w.sending > 0 ? 0 : w.unsent().length;
+        if (!ButtonService.running) k.add(act("Side buttons off", 2.1f, () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))).style(2));
+        else if (unsent > 0) k.add(act("Paste " + unsent + " unsent", 2.1f, () -> w.retryUnsent()).style(3));
+        String name = "–";
+        for (int i = 0; problem == null && i < windows.length(); i++)
+            if (windows.optJSONObject(i).optBoolean("focused")) name = windows.optJSONObject(i).optString("name", "–");
+        k.add(windowKey(name, 2.6f));
+        String mode = problem != null || w.language == null ? "–" : Walkie.AUTO.equals(w.language) ? "Auto" : Walkie.isHebrew(w.language) ? "Hebrew" : "English";
+        k.add(act(mode, 1.1f, () -> w.toggleLanguage()));
         return k;
     }
 
@@ -525,8 +539,8 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
     }
 
     /** Opens the menu for the window in front as soon as it is touched. */
-    private KeyArc.Key windowKey() {
-        KeyArc.Key k = new KeyArc.Key("Window", 1.3f, -4);
+    private KeyArc.Key windowKey(String label, float weight) {
+        KeyArc.Key k = new KeyArc.Key(label, weight, -4);
         k.press = new KeyArc.Press() {
             private float x0, y0;
             @Override public void down(float x, float y) {
@@ -728,7 +742,8 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
         wifi.acquire();
         problem = "Connecting…";
         oldStatus = w.status;
-        pad.motion.scale = Motion.scale(w.prefs.getInt("speed", 0));
+        pad.motion.scale = Motion.scale(Dial.scale(w.pointerSpeed()));
+        rail.scale = Dial.scale(w.prefs.getInt("scroll", 0));
         live = new Live(w, this);
         stayOn();
         render();
@@ -782,20 +797,22 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
 
     private void render() {
         boolean on = problem == null;
-        state.setText(on ? "Connected  ·  " + (w.language == null ? "–" : Walkie.AUTO.equals(w.language) ? "Auto language" : Walkie.isHebrew(w.language) ? "Hebrew" : "English") : problem);
-        state.setTextColor(on ? look.dim : look.onErrorBox);
         if (w.recording()) oldStatus = null;
         boolean news = !w.status.equals(oldStatus);
-        status.setText(news ? w.status : "");
-        heard.setText(news && w.text != null ? w.text : "");
-        if (w.recording()) talk.show(TalkPad.LISTENING, "Listening", w.recordingCommand() ? look.tertiary : look.primary, w.recordingCommand() ? look.onTertiary : look.onPrimary);
+        int[] ink = w.recordingCommand() ? new int[] {look.tertiary, look.onTertiary} : new int[] {look.primary, look.onPrimary};
+        String under = on ? "" : problem; // the connection matters more than how the last one went
+        int underInk = on ? look.dim : look.onErrorBox;
+        if (w.recording()) words.show(w.status, ink[0], 34, under, underInk, true, true);
+        else if (w.sending > 0) words.show(w.status, look.dim, 26, under, underInk, true, false);
+        else if (news && w.text != null) words.show(w.text, look.onSurface, 34, on ? w.status : under, on && !w.failed ? look.dim : look.onErrorBox, false, false);
+        else if (news) words.show(w.status, w.failed ? look.onErrorBox : look.onSurface, 26, under, underInk, false, false);
+        else if (!on) words.show(problem, look.onErrorBox, 26, "", 0, false, false);
+        else if (touches < 40) words.show(HINT, look.dim, 17, "", 0, false, false);
+        else words.show("Hold Talk and speak", look.dim, 26, "", 0, false, false);
+        if (w.recording()) talk.show(TalkPad.LISTENING, "Listening", ink[0], ink[1]);
         else if (w.sending > 0) talk.show(TalkPad.SENDING, "Sending", look.secondaryBox, look.onSecondaryBox);
         else talk.show(TalkPad.IDLE, "Talk", look.primaryBox, look.onPrimaryBox);
-        int unsent = w.sending > 0 ? 0 : w.unsent().length;
-        if (!ButtonService.running) warning.colors(look.errorBox, look.onErrorBox).tap(() -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))).setText("Side buttons off");
-        else if (unsent > 0) warning.colors(look.secondaryBox, look.onSecondaryBox).tap(() -> w.retryUnsent()).setText("Paste " + unsent + " unsent");
-        warning.setVisibility(!ButtonService.running || unsent > 0 ? View.VISIBLE : View.GONE);
-        hint.setVisibility(on && touches < 40 && !news ? View.VISIBLE : View.GONE);
+        builtRing = build(ring, ringKeys(), builtRing);
         List<KeyArc.Key> more = extraKeys();
         extra.setVisibility(more.isEmpty() || blind ? View.GONE : View.VISIBLE);
         builtA = build(extra, more, builtA);

@@ -27,6 +27,10 @@ pad with the scroll strip at the side, then the keys. The palm's corner does not
 first time, sweep the thumb in an arc from the side edge to the bottom; that sets the size and the hand (More > Fit to my
 thumb does it again). The arcs stop 82 dp above the bottom, because Android takes downward swipes there.
 
+- Top: what was heard, as large as fits, with what came of it below; failures and a lost connection are in red. While you speak, your
+  voice runs along its lower edge (`Words.java`).
+- Around the pad: More, Dark, the window in front (where a dictation will go; slide on it for its menu) and the language (tap to
+  change it). A dash means it isn't known. Kept recordings and switched-off side buttons show up here too.
 - Pad: slow is fine, quick crosses the screen, and a flick makes the pointer fly on until you touch again. Otherwise
   it moves only while the thumb moves: sliding off the pad's edge changes nothing, and to go further, lift and start again. The numbers are at the top of `Motion.java`. Tap, then touch and move, to drag. Hold Volume Up and one thumb counts as three fingers.
 - Hold still, then slide: a menu around the thumb where only the direction counts. On the pad it follows the app (Copy is
@@ -68,8 +72,19 @@ Working with the screen off needs root; a LineageOS update can remove it.
 Dictations go through Hex's own clean-up, which needs `hex settings set labs.api_processing true`. If Hex can't do it,
 the raw text is pasted with only the word replacements, and the reason is in `journalctl --user -u hex-walkie`.
 
+More > Pointer speed and Scroll speed: the middle is the default (`DEFAULT` in `Motion.java`, `GAIN` in `RailView.java`), and the
+slider catches there. The ends are half and twice as fast.
+
 Not in git (see `.gitignore`), so back these up separately if they matter: `my-commands.json`, `chat-boxes.json`, `token`, `key.pem`, `cert.pem` and
 `android/signing.jks`. The server creates a new `token` if it is missing; the phone must then be paired again.
 
 `toolchain/` holds what `build.sh` needs: `jdk/` (Temurin 21), `platform/android-36/` (platform-36_r02.zip) and
 `bt/android-16/` (build-tools_r36_linux.zip), the last two from https://dl.google.com/android/repository/.
+
+## Running it on another PC
+
+It is made for one setup, so a PC needs all of this: Linux with the Umbriel compositor (windows, workspaces and the pointer's place
+come from its `umbriel` command), Hex with the models named in `MODELS` in `server.py`, `wtype`, `ffmpeg`, python-evdev and access
+to `/dev/uinput`. The phone needs Android 14 or later and a USB cable for `install.sh`. The Bixby button is
+particular to Samsung phones, but the Talk key does the same on any; working with the screen off needs root.
+Never pass on `token`, `key.pem`, `android/signing.jks` or an installed app's data: whoever has the token controls the PC.

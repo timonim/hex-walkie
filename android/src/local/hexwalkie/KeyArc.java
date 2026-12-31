@@ -1,5 +1,6 @@
 package local.hexwalkie;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -36,7 +37,17 @@ final class KeyArc extends View {
     float r0, r1;
     private float a0, a1, downX, downY;
     private List<Key> keys = List.of();
-    private Key pressed;
+    private Key pressed, moving; // moving: the one last pressed, while it springs back
+    private float depth;
+    private ValueAnimator anim;
+    private void sink(Key k, boolean down) {
+        moving = k;
+        if (anim != null) anim.cancel();
+        anim = ValueAnimator.ofFloat(depth, down ? 1 : 0).setDuration(down ? 90 : Look.BOUNCE_MS);
+        if (!down) anim.setInterpolator(Look.BOUNCE);
+        anim.addUpdateListener(a -> { depth = (float) a.getAnimatedValue(); invalidate(); });
+        anim.start();
+    }
 
     KeyArc(Context c, Look look) {
         super(c);
@@ -71,12 +82,15 @@ final class KeyArc extends View {
             downX = e.getX();
             downY = e.getY();
             performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            depth = 0;
+            sink(pressed, true);
             pressed.press.down(downX, downY);
         } else if (pressed != null && a == MotionEvent.ACTION_MOVE) {
             pressed.press.move((e.getX() - downX) / look.dp(1), (e.getY() - downY) / look.dp(1));
         } else if (pressed != null && (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL)) {
             Key k = pressed;
             pressed = null;
+            sink(k, false);
             k.press.up(a == MotionEvent.ACTION_CANCEL);
         }
         invalidate();
@@ -88,17 +102,18 @@ final class KeyArc extends View {
         int[] back = {look.high, look.primary, look.errorBox, look.tertiaryBox}, ink = {look.onSurface, look.onPrimary, look.onErrorBox, look.onTertiaryBox};
         float each = (a1 - a0) / total(), at = a0, mid = (r0 + r1) / 2, gap = Fan.degrees(look.dp(1.5f), mid);
         for (Key k : keys) {
-            float to = at + each * k.weight, in = k == pressed ? look.dp(2) : 0;
+            float to = at + each * k.weight, sunk = k == moving ? depth : 0, in = look.dp(2.5f) * sunk;
             box.setColor(back[k.style]);
-            fan.draw(c, box, r0 + in, r1 - in, at + gap, to - gap, look.dp(k == pressed ? 8 : 16));
+            fan.draw(c, box, r0 + in, r1 - in, at + gap, to - gap, look.dp(16 - 8 * Math.max(0, sunk)));
             float room = (float) Math.toRadians(to - at) * mid - look.dp(8);
             text.setColor(ink[k.style]);
             float fits = Math.max(room, r1 - r0 - look.dp(6));
             text.setTextSize(look.dp(16));
-            if (k.label.length() > 5 || text.measureText(k.label) > fits) text.setTextSize(look.dp(13));
+            boolean roomy = room > look.dp(130); // a long key, for a name
+            if (!roomy && k.label.length() > 5 || text.measureText(k.label) > fits) text.setTextSize(look.dp(13));
             String s = TextUtils.ellipsize(k.label, text, fits, TextUtils.TruncateAt.END).toString();
             // Short words stay upright; long ones follow the arc.
-            if (text.measureText(s) > look.dp(50)) fan.write(c, s, text, mid, at, to);
+            if (text.measureText(s) > look.dp(50) || roomy && s.length() > 1) fan.write(c, s, text, mid, at, to);
             else c.drawText(s, fan.x(mid, (at + to) / 2), fan.y(mid, (at + to) / 2) - (text.ascent() + text.descent()) / 2, text);
             at = to;
         }

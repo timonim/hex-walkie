@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.hexwalkie"
-    android:versionCode="13" android:versionName="5.3">
+    android:versionCode="15" android:versionName="5.5">
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="36" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -10,7 +10,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- debuggable lets install.sh write the pairing file with run-as -->
-    <application android:label="Hex Walkie" android:icon="@drawable/icon" android:allowBackup="false"
+    <application android:label="Hex Walkie" android:icon="@drawable/launcher" android:allowBackup="false"
         android:debuggable="true" android:theme="@style/App" android:usesCleartextTraffic="false">
         <activity android:name=".TouchActivity" android:exported="true" android:launchMode="singleTask"
             android:screenOrientation="portrait" android:showWhenLocked="true">

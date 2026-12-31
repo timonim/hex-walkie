@@ -112,6 +112,41 @@ final class PadView extends View {
         lastY = y;
     }
 
+    // ---- what it looks like: a tail behind the thumb, and a ring for a click ----
+
+    private static final int TAIL = 32, TAIL_MS = 180, RING_MS = 320;
+    private final float[] tailX = new float[TAIL], tailY = new float[TAIL];
+    private final long[] tailAt = new long[TAIL];
+    private int tail; // how many so far
+    private float ringX, ringY;
+    private long ringAt = -RING_MS;
+
+    private int mix(int color, float t) { // opaque, so pieces that overlap don't show
+        int from = look.pad, out = 0xff;
+        for (int s = 16; s >= 0; s -= 8) out = out << 8 | Math.round((from >> s & 255) * (1 - t) + (color >> s & 255) * t);
+        return out;
+    }
+    private void drawTail(Canvas c, long now) {
+        dot.setStrokeCap(Paint.Cap.ROUND);
+        for (int i = Math.max(1, tail - TAIL + 1); i < tail; i++) {
+            float t = 1 - (now - tailAt[i % TAIL]) / (float) TAIL_MS;
+            if (t <= 0) continue;
+            dot.setColor(mix(dragging ? look.tertiary : look.primary, 0.55f * t * t));
+            dot.setStrokeWidth(look.dp(6 + 44 * t));
+            c.drawLine(tailX[(i - 1) % TAIL], tailY[(i - 1) % TAIL], tailX[i % TAIL], tailY[i % TAIL], dot);
+            postInvalidateOnAnimation();
+        }
+        float r = (now - ringAt) / (float) RING_MS;
+        if (r >= 1) return;
+        float out = 1 - (1 - r) * (1 - r) * (1 - r);
+        dot.setStyle(Paint.Style.STROKE);
+        dot.setStrokeWidth(look.dp(5) * (1 - r) + 1);
+        dot.setColor(mix(look.primary, 1 - r));
+        c.drawCircle(ringX, ringY, look.dp(24 + 34 * out), dot);
+        dot.setStyle(Paint.Style.FILL);
+        postInvalidateOnAnimation();
+    }
+
     PadView(Context c, Look look, Host host) {
         super(c);
         this.look = look;
@@ -131,6 +166,7 @@ final class PadView extends View {
             screenX = e.getRawX();
             screenY = e.getRawY();
             downAt = e.getEventTime();
+            tail = 0;
             pie = false;
             still = single = true;
             spent = false;
@@ -166,6 +202,9 @@ final class PadView extends View {
                 if (!ends) { button(true); postDelayed(release, CLICK_MS); } // a second one makes a double click
                 tapAt = e.getEventTime();
                 host.tapped();
+                ringX = e.getX();
+                ringY = e.getY();
+                ringAt = SystemClock.uptimeMillis();
             } else if (button) {
                 if (action == MotionEvent.ACTION_CANCEL) button(false);
                 else postDelayed(release, dragging ? DRAG_LIFT_MS : 1); // time to put the thumb back and drag on
@@ -203,7 +242,12 @@ final class PadView extends View {
         }
         fingers = n;
         if (single) {
-            if (n == 1) one(e);
+            if (n == 1) {
+                one(e);
+                tailX[tail % TAIL] = px[0];
+                tailY[tail % TAIL] = py[0];
+                tailAt[tail++ % TAIL] = SystemClock.uptimeMillis();
+            }
         } else host.touches(Finger.frame(n, ids, xs, ys));
         invalidate();
         return true;
@@ -211,6 +255,7 @@ final class PadView extends View {
 
     @Override protected void onDraw(Canvas c) {
         if (fan != null) fan.draw(c, back, r0, r1, a0, a1, look.dp(24));
+        drawTail(c, SystemClock.uptimeMillis());
         dot.setColor(dragging || chord || fingers >= 3 ? look.tertiary : fingers == 2 ? look.secondaryBox : look.primary);
         for (int i = 0; i < fingers; i++) c.drawCircle(px[i], py[i], look.dp(28), dot);
     }

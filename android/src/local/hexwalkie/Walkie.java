@@ -90,10 +90,21 @@ final class Walkie {
         wake.setReferenceCounted(false);
     }
 
+    static final int OLD_DEFAULT = 87; // where the middle of the pointer slider is on the scale it had before 5.5
+    int pointerSpeed() {
+        int old = prefs.getInt("speed", OLD_DEFAULT) - OLD_DEFAULT;
+        return prefs.getInt("pointer", Math.max(-100, Math.min(100, old)));
+    }
+
     void changed() { main.post(() -> { if (listener != null) listener.run(); }); }
 
+    /** Whether the status tells of a failure. */
+    boolean failed;
+    private volatile boolean failing; // the buzz comes before the words
     private void say(String s, String t) {
-        main.post(() -> { status = s; if (t != null) text = t; if (listener != null) listener.run(); });
+        boolean f = failing;
+        failing = false;
+        main.post(() -> { status = s; failed = f; if (t != null) text = t; if (listener != null) listener.run(); });
     }
 
     // ---- recording ----
@@ -250,7 +261,7 @@ final class Walkie {
                 if (r.optBoolean("ok")) {
                     buzz(20);
                     main.post(() -> fixableNow(r));
-                    say((autoSend ? "Pasted + sent" : "Pasted") + languageLabel(r.optString("language")) + " in " + r.optInt("elapsed_ms") + " ms", heard);
+                    say((autoSend ? "Pasted + sent" : "Pasted") + languageLabel(r.optString("language")) + String.format(java.util.Locale.ROOT, ", %.1f s", r.optInt("elapsed_ms") / 1000f), heard);
                 } else {
                     buzzFail();
                     say(r.optString("error", "The PC reported a failure"), heard);
@@ -622,10 +633,10 @@ final class Walkie {
     // ---- haptics (accessibility usage, so they work while another app is in front) ----
 
     private void buzz(long ms) { vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE)); }
-    private void buzzFail() { vibrate(VibrationEffect.createWaveform(new long[] {0, 120, 90, 120}, -1)); }
+    private void buzzFail() { failing = true; vibrate(VibrationEffect.createWaveform(new long[] {0, 120, 90, 120}, -1)); }
     static final String AUTO = "auto";
     private static String languageLabel(String lang) {
-        return isHebrew(lang) ? " (Hebrew)" : "en".equals(lang) ? " (English)" : "";
+        return isHebrew(lang) ? " in Hebrew" : "en".equals(lang) ? " in English" : "";
     }
     static boolean isHebrew(String lang) { return "he".equals(lang) || "iw".equals(lang); }
 

@@ -12,6 +12,7 @@ import java.util.function.Consumer;
 /** Slide to scroll, flick to keep going, circle to scroll without end, hold and slide to jump to the top or bottom. To the PC it is two fingers, so apps scroll as smoothly as with a touchpad. */
 final class RailView extends View {
     private static final float GAIN = 1.7f, START_MM = 1.2f; // short thumb, long pages; below the start it would be a tap
+    float scale = 1; // the scroll slider
     private final Look look;
     private Consumer<byte[]> out;
     private final Finger finger;
@@ -43,8 +44,8 @@ final class RailView extends View {
             if (flow == 0) flow = -1;
             host.feel(WindowBar.TICK);
         } else if (circling && turned * spin < -60) { spin = -spin; flow = -flow; } // now the other way round
-        if (circling) scrollBy(flow * step * GAIN);
-        else { scrollBy(dy * GAIN); if (Math.abs(turned) < 60 && Math.abs(dy) > 0.3f) flow = Math.signum(dy); }
+        if (circling) scrollBy(flow * step * GAIN * scale);
+        else { scrollBy(dy * GAIN * scale); if (Math.abs(turned) < 60 && Math.abs(dy) > 0.3f) flow = Math.signum(dy); }
     }
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private Fan fan;

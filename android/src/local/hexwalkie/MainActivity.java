@@ -17,7 +17,6 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
-import android.widget.SeekBar;
 import android.widget.TextView;
 
 /** Settings and the less used controls, and talking without the side buttons. */
@@ -30,7 +29,6 @@ public class MainActivity extends Activity {
     private final Look.Button[] modes = new Look.Button[3];
     private Look.Button enable, retry, command, auto, confirm;
     private LinearLayout ask, act;
-    private TextView speedLabel;
     private TalkPad pad;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable onChange = this::render;
@@ -137,22 +135,8 @@ public class MainActivity extends Activity {
         join(setup, plain("Fit to my thumb").tap(() -> { startActivity(new Intent(this, TouchActivity.class).putExtra(TouchActivity.FIT, true)); finish(); }), 0, 2);
         join(setup, plain("All gestures").tap(this::gestures), 1, 2);
         root.addView(setup, below(10, 48));
-        speedLabel = look.label(13, 500, look.dim);
-        root.addView(speedLabel, below(10, -2));
-        SeekBar speed = new SeekBar(this);
-        speed.setMax(200);
-        speed.setProgress(100 + w.prefs.getInt("speed", 0));
-        speed.setProgressTintList(android.content.res.ColorStateList.valueOf(look.primary));
-        speed.setThumbTintList(android.content.res.ColorStateList.valueOf(look.primary));
-        speed.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar s, int v, boolean user) {
-                if (user) { w.prefs.edit().putInt("speed", v - 100).apply(); showSpeed(); }
-            }
-            @Override public void onStartTrackingTouch(SeekBar s) {}
-            @Override public void onStopTrackingTouch(SeekBar s) {}
-        });
-        root.addView(speed, below(2, 36));
-        showSpeed();
+        root.addView(new Dial(this, look, "Pointer speed", w.pointerSpeed(), v -> w.prefs.edit().putInt("pointer", v).apply()), below(10, 48));
+        root.addView(new Dial(this, look, "Scroll speed", w.prefs.getInt("scroll", 0), v -> w.prefs.edit().putInt("scroll", v).apply()), below(4, 48));
 
         LinearLayout keys = row();
         Look.Button enter = look.new Button("Enter", 15).colors(look.primary, look.onPrimary).tap(() -> w.enter());
@@ -227,18 +211,18 @@ public class MainActivity extends Activity {
         auto.colors(on ? look.secondaryBox : look.high, on ? look.onSecondaryBox : look.onSurface).selected(on);
     }
 
-    private void showSpeed() {
-        int v = w.prefs.getInt("speed", 0);
-        speedLabel.setText("Pointer speed: " + (v == 0 ? "normal" : (v > 0 ? "+" : "") + v));
+    private String version() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (android.content.pm.PackageManager.NameNotFoundException e) { return "–"; }
     }
-
     private void gestures() {
-        new AlertDialog.Builder(this).setTitle("All gestures").setPositiveButton("Close", null).setMessage(
-                "PAD\nMove slowly for small buttons, quickly to cross the screen\nFlick: the pointer flies on. Touch to stop it\nSlide off the edge of the pad and stay: the pointer keeps going\nTap: click\nHold still: right click\nHold still, then slide: copy, paste, tabs, undo and more. Slide back to cancel\nTap, then hold and move: drag. You can lift your thumb briefly to move it back.\n"
+        new AlertDialog.Builder(this).setTitle("All gestures  ·  " + version()).setPositiveButton("Close", null).setMessage(
+                "PAD\nMove slowly for small buttons, quickly to cross the screen\nFlick: the pointer flies on. Touch to stop it\nTo go further, lift your thumb and start again\nTap: click\nHold still: right click\nHold still, then slide: copy, paste, tabs, undo and more. Slide back to cancel\nTap, then hold and move: drag. You can lift your thumb briefly to move it back.\n"
                 + "Hold Volume Up and slide: move the windows, or up and down for workspaces\nTwo to four fingers: as on a laptop\n\n"
                 + "SIDE STRIP\nSlide to scroll, flick to keep going\nKeep circling with the thumb: scroll without end\nHold, then slide up or down: jump to the top or bottom, or the dark screen\n\n"
-                + "APPS\nHold: every open app appears, the last used nearest the thumb. Slide to one and let go\nSlide back, or let go without sliding: nothing happens\nTap: back to the previous app\nIn the dark screen, a ring of windows outside the pad: sweep, then tap to go there\n\n"
-                + "KEYS\nChat: tap to go to the chat box, slide up or down for the previous or next thread, chat or tab, sideways for the windows, hold for a new one\nClick a chat box once and dictate, and Chat finds it from then on\nEnter: slide up for a new line\n⌫: slide left to delete words\n• • •: tap for Esc, Tab, arrows, Ctrl and Window (move, resize, close), slide to move the text cursor, hold for Dark, Language and more\n\n"
+                + "APPS\nHold: every open app appears, the last used nearest the thumb. Slide to one and let go\nSlide back, or let go without sliding: nothing happens\nTap: back to the previous app\n\nAROUND THE PAD\nThe app in front, where a dictation goes: tap for all windows, slide to move, resize or close it\nThe language: tap to change it\nIn the dark screen, a ring of windows outside the pad: sweep, then tap to go there\n\n"
+                + "TALK\nHold it while you speak\n\n"
+                + "KEYS\nT3: tap to go to T3 Code, slide up or down through its threads, hold for a new thread or search\nGo: tap to tell T3 Code to go ahead, slide for other replies\nChat (after • • •): tap to go to the chat box, slide up or down for the previous or next thread, chat or tab, sideways for the windows, hold for a new one\nClick a chat box once and dictate, and Chat finds it from then on\nEnter: slide up for a new line\n⌫: slide left to delete words\n• • •: tap for Esc, Tab, arrows, Ctrl and Window (move, resize, close), slide to move the text cursor, hold for Dark, Language and more\n\n"
                 + "SIDE BUTTONS\nBixby: hold to dictate, tap for Enter, twice for language, three times to open the touchpad\n"
                 + "Volume Down: hold for a command, tap to confirm one\n\n"
                 + "SAY\n“Scratch that”, “other language”, “click”, “next thread”, “chat box”, “copy this line”, “remember this as work mode”, “what can I say”").show();
