@@ -520,6 +520,24 @@ final class Walkie {
         });
     }
 
+    interface Answer { void got(JSONObject reply, String problem); }
+    /** Fetches the setup of the app and message keys, or with a body changes it. One of the two answers is null. */
+    void keys(JSONObject body, Answer a) {
+        control.execute(() -> {
+            JSONObject r = null;
+            String problem = null;
+            try {
+                r = call("/api/keys", body == null ? null : body.toString().getBytes(StandardCharsets.UTF_8), "application/json", 10_000);
+                if (!r.optBoolean("ok")) { problem = r.optString("error", "The PC reported a failure"); r = null; }
+            } catch (Exception e) {
+                problem = e instanceof Unpaired ? e.getMessage() : body == null ? "Can't reach the PC" : "No answer from the PC. It may not have been saved";
+            }
+            JSONObject reply = r;
+            String why = problem;
+            main.post(() -> a.got(reply, why));
+        });
+    }
+
     /** Enter from the button. Skipped if the dictation it was meant to send never got pasted. */
     void enter() {
         fixUntil = 0;

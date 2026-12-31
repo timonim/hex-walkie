@@ -21,6 +21,7 @@ from pathlib import Path
 
 import chat
 import commands
+import keys as own_keys
 import lid
 import live
 
@@ -332,7 +333,7 @@ def send_text(text, joined):
     run_checked(["wtype", "-k", "Return"], "Enter key")
 
 
-chat.send, chat.unsent = send_text, text_waits
+own_keys.send, own_keys.unsent = send_text, text_waits
 
 
 def restore_clipboard(previous):
@@ -522,7 +523,8 @@ class Walkie:
             reply = self.fix_last("remove" if said in SCRATCH else "other")
             self.notifier.show(reply.get("did") or reply["error"])
             return reply
-        action = commands.understand(commands.PC(TERMINALS), heard)
+        pc = commands.PC(TERMINALS)
+        action = own_keys.pressed(pc, heard[1:]) if heard.startswith("@") else commands.understand(pc, heard)  # @: one of the phone's own keys
         if action.confirm:
             token = secrets.token_hex(8)
             self.pending = (token, action, time.monotonic() + CONFIRM_SECONDS)
@@ -627,6 +629,12 @@ class WalkieHandler(http.server.BaseHTTPRequestHandler):
         elif self.path == "/api/status":
             if self.authorized():
                 self.send_json(get_status())
+        elif self.path == "/api/keys":
+            if self.authorized():
+                try:
+                    self.send_json({"ok": True, **own_keys.to_edit(commands.PC(TERMINALS))})
+                except commands.Refused as e:
+                    self.send_json({"ok": False, "error": str(e)})
         else:
             self.send_json({"ok": False, "error": "not found"}, 404)
 
@@ -670,7 +678,8 @@ class WalkieHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Upgrade", "hex-walkie")
         self.send_header("Connection", "Upgrade")
         self.end_headers()
-        live.Live(TOUCHPAD, self.rfile, self.wfile, TERMINALS, WALKIE.moved_on, WALKIE.do, chat.DESK, chat.click_happened).run()
+        live.Live(TOUCHPAD, self.rfile, self.wfile, TERMINALS, WALKIE.moved_on, WALKIE.do, chat.DESK, chat.click_happened,
+                  lambda: own_keys.told(TERMINALS)).run()
 
     def route(self, body):
         if self.path == "/api/transcribe":
@@ -708,6 +717,16 @@ class WalkieHandler(http.server.BaseHTTPRequestHandler):
             except (ValueError, AttributeError):
                 raise WalkieError("Bad request")
             return WALKIE.set_mode(mode)
+        if self.path == "/api/keys":
+            try:
+                given = json.loads(body)["keys"]
+            except (ValueError, KeyError, TypeError):
+                raise WalkieError("Bad request")
+            try:
+                own_keys.save(given)
+                return {"ok": True, **own_keys.to_edit(commands.PC(TERMINALS))}
+            except commands.Refused as e:
+                raise WalkieError(str(e))
         if self.path == "/api/key":
             try:
                 action = json.loads(body).get("action", "")

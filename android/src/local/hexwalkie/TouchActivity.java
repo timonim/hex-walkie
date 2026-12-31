@@ -53,7 +53,7 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
     private Pie pie;
     private AppGrid grid;
     private String pieWindow; // the one the pie is about; null means the focused one
-    private static final String HINT = "Hold Talk and speak.\nTap, then touch and move: drag.\nHold Apps, then slide: any open app.\nSlide on T3: other threads.\nSlide on Go: other replies.";
+    private static final String HINT = "Hold Talk and speak.\nTap, then touch and move: drag.\nHold Apps, then slide: any open app.\nTwo keys are yours to set up:\nMore, then Your keys.";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final boolean[] latched = new boolean[KEYS];
     private String problem = "Connecting…"; // null while connected
@@ -77,6 +77,11 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
         touches = w.prefs.getInt("touches", 0);
         wifi = getSystemService(WifiManager.class).createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "hexwalkie:pad");
         wifi.setReferenceCounted(false);
+
+        try {
+            String s = w.prefs.getString("keys", null); // as last told, until the PC says again
+            yours = s == null ? null : new JSONObject(s);
+        } catch (org.json.JSONException e) { yours = null; }
 
         frame = new FrameLayout(this);
         frame.setBackgroundColor(look.surface);
@@ -459,7 +464,7 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
             k.add(enterKey());
             k.add(backKey());
             k.add(appsKey());
-            k.add(t3Key());
+            k.add(appKey());
             k.add(goKey());
         }
         k.add(moreKey());
@@ -558,14 +563,28 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
         return k;
     }
 
-    /** Always T3 Code, whatever is in front: tap to go there, slide up or down through its threads, hold for a menu. */
-    private KeyArc.Key t3Key() {
-        KeyArc.Key k = new KeyArc.Key("T3", 1.05f, -5).style(3);
+    private JSONObject yours; // the names of the app key and the message key; null while unknown
+
+    @Override public void onKeys(JSONObject k) {
+        yours = k;
+        w.prefs.edit().putString("keys", k == null ? null : k.toString()).apply();
+        render();
+    }
+    private String yours(String what) { return yours == null ? "–" : yours.optString(what, "–"); }
+    private boolean can(String what) {
+        JSONArray a = yours == null ? null : yours.optJSONArray("can");
+        for (int i = 0; a != null && i < a.length(); i++) if (what.equals(a.optString(i))) return true;
+        return false;
+    }
+
+    /** Always the same app, whatever is in front: tap to go there, slide up or down through its chats, hold for a menu. */
+    private KeyArc.Key appKey() {
+        KeyArc.Key k = new KeyArc.Key(yours("label"), 1.05f, -5).style(3);
         k.press = new KeyArc.Press() {
             private static final int STEP = 22;
             private float x0, y0, y;
             private boolean sliding, off, menu; // off: it slid, so it isn't a tap
-            private final Runnable held = () -> { off = true; menu = t3Pie(x0, y0); };
+            private final Runnable held = () -> { off = true; menu = appPie(x0, y0); };
             @Override public void down(float px, float py) { x0 = px; y0 = py; y = 0; sliding = off = menu = false; handler.postDelayed(held, 420); }
             @Override public void move(float dx, float dy) {
                 if (menu) { pieMove(x0 + look.dp(dx), y0 + look.dp(dy)); return; }
@@ -575,21 +594,21 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
                     handler.removeCallbacks(held);
                 }
                 for (; Math.abs(dy - y) >= STEP; y += STEP * Math.signum(dy - y)) {
-                    command(dy > y ? "next t3 thread" : "previous t3 thread");
+                    command(dy > y ? "@next" : "@previous");
                     w.feel(WindowBar.TICK);
                 }
             }
             @Override public void up(boolean cancelled) {
                 handler.removeCallbacks(held);
                 if (menu) pieEnd(!cancelled);
-                else if (!off && !cancelled) command("t3 chat");
+                else if (!off && !cancelled) command("@app");
             }
         };
         return k;
     }
-    /** A ready answer for T3 Code, sent at once: tap for "Go ahead", slide for the others. The words are in chat.py. */
+    /** Ready messages for that app, sent at once: tap for the first, slide for the others. The PC knows the words. */
     private KeyArc.Key goKey() {
-        KeyArc.Key k = new KeyArc.Key("Go", 0.95f, -6).style(3);
+        KeyArc.Key k = new KeyArc.Key(yours("go"), 0.95f, -6).style(3);
         k.press = new KeyArc.Press() {
             private float x0, y0;
             @Override public void down(float x, float y) {
@@ -597,26 +616,30 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
                 y0 = y;
                 if (problem != null) return;
                 pieWindow = null;
-                pie.open("Send", reply("Go ahead"), new Pie.Slice[] {reply("Yes"), reply("Commit"), reply("Status"), reply("Test it"),
-                        reply("No"), reply("Explain"), reply("Continue"), reply("You choose")}, x, y);
+                JSONArray r = yours == null ? null : yours.optJSONArray("replies");
+                if (r == null) { w.tell("The PC can't tell what this key sends. See More > Your keys"); return; }
+                Pie.Slice[] slices = new Pie.Slice[8];
+                for (int i = 0; i < 8; i++) slices[i] = reply(r, i + 1);
+                pie.open("Send", reply(r, 0), slices, x, y);
             }
             @Override public void move(float dx, float dy) { pieMove(x0 + look.dp(dx), y0 + look.dp(dy)); }
             @Override public void up(boolean cancelled) {
                 if (pie.isOpen()) pieEnd(!cancelled);
-                else if (!cancelled) w.tell("The PC isn't connected. Nothing was sent");
+                else if (!cancelled && problem != null) w.tell("The PC isn't connected. Nothing was sent");
             }
         };
         return k;
     }
-    private static Pie.Slice reply(String label) { return slice(label, "tell t3 " + label.toLowerCase(java.util.Locale.ROOT)); }
+    private static Pie.Slice reply(JSONArray r, int i) { return r.isNull(i) ? null : slice(r.optString(i), "@reply " + r.optString(i)); }
 
-    private boolean t3Pie(float x, float y) {
+    private boolean appPie(float x, float y) {
         if (problem != null) return false;
         pieWindow = null;
-        Pie.Slice[] t3 = new Pie.Slice[8];
-        t3[6] = slice("New thread", "new t3 thread");
-        t3[fit.right ? 4 : 0] = slice("Search", "search t3");
-        pie.open("T3", null, t3, x, y);
+        Pie.Slice[] s = new Pie.Slice[8];
+        if (can("new")) s[6] = slice("New " + yours("noun"), "@new");
+        if (can("search")) s[fit.right ? 4 : 0] = slice("Search", "@search");
+        if (s[6] == null && s[fit.right ? 4 : 0] == null) return false;
+        pie.open(yours("label"), null, s, x, y);
         w.feel(WindowBar.HOLD);
         return true;
     }

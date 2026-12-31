@@ -504,6 +504,11 @@ def chat():
     return c
 
 
+def own_keys():
+    import keys as k  # it needs this file first
+    return k
+
+
 # ---- your own commands ----
 
 def load_mine():
@@ -668,12 +673,11 @@ RULES = [
     (GO + r"(first|second|third|fourth|fifth|sixth|seventh|eighth) tab",
      lambda pc, o: key_action(pc, "alt+" + ORDINALS[o], "Tab " + ORDINALS[o])),
     (GO + r"last tab", lambda pc: key_action(pc, "alt+9", "Last tab")),
-    # T3 Code, whatever is in front
-    (r"t3 (?:chat|thread|box)", lambda pc: chat().t3(pc)),
-    (GO + r"(next|previous|new) t3 (?:chat|thread|conversation)", lambda pc, way: chat().t3_step(pc, way)),
-    (r"tell t3 (" + "|".join(["go ahead", "continue", "yes", "no", "you choose", "explain", "test it", "commit", "status"]) + ")",
-     lambda pc, said: chat().quick(pc, said)),
-    (r"search t3(?: code)?", lambda pc: chat().t3(pc, "ctrl+k", "Search T3 Code")),
+    # The app and the messages chosen for the phone's own keys
+    (r"(?:my|main|t3) (?:app|chat|thread|box)", lambda pc: own_keys().pressed(pc, "app")),
+    (GO + r"(next|previous|new) (?:main|t3) (?:chat|thread|conversation|tab)", lambda pc, way: own_keys().pressed(pc, way)),
+    (r"search (?:main app|t3(?: code)?)", lambda pc: own_keys().pressed(pc, "search")),
+    (r"(?:quick reply|tell t3) (.+)", lambda pc, said: own_keys().pressed(pc, "reply " + said)),
     # Chats
     (r"(?:go to )?(?:chat|message|text) (?:box|field)|write here", lambda pc: chat().go(pc)),
     (r"(?:chat|message|text) (?:box|field) (?:is )?here", lambda pc: chat().set_here(pc)),

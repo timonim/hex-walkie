@@ -4,8 +4,11 @@
 test_commands.py            check the phrases as written
 test_commands.py heard.tsv  check "phrase <tab> what Hex heard" lines instead
 """
+import json
 import sys
+from pathlib import Path
 import commands as c
+import keys as k
 import live
 
 CASES = [
@@ -90,6 +93,7 @@ class FakePC(c.PC):
 
 
 c.chat().load = lambda: {}
+k.FILE = Path("/nonexistent")  # the defaults, whatever is set up here
 c.load_mine = lambda: {"morning": ["app:zen", "next tab"]}
 c.workspaces = lambda: (lambda s: (s[0], s))([{"id": str(i), "index": i, "output": "DP-1"} for i in (1, 2)])
 
@@ -123,10 +127,42 @@ if __name__ == "__main__":
     if [[x["id"] for x in strip[k]] for k in ("windows", "open")] != [["a", "b"], ["a", "b", "far"]]:
         bad += 1
         print("wrong windows:", strip)
-    for said in c.chat().QUICK:  # each one the phone offers
+    def expect(got, want, what):
+        global total, bad
         total += 1
-        if decide("tell t3 " + said, "t3code") != "Sent to T3: " + c.chat().QUICK[said]:
+        if got != want:
             bad += 1
-            print("ready answer not understood:", said)
+            print(f"{what}: wanted {want!r}, got {got!r}")
+    def press(what, focused):
+        try:
+            return k.pressed(FakePC(focused), what).label
+        except c.Refused as e:
+            return f"! {e}"
+    def refused(**change):
+        try:
+            k.check({**json.loads(json.dumps(k.DEFAULT)), **change})
+            return False
+        except c.Refused:
+            return True
+    for label, text in k.DEFAULT["replies"]:  # each one the phone offers
+        expect(press("reply " + label, "t3code"), "Sent to T3: " + text, label)
+    mine = k.check({"app": "com.mitchellh.ghostty", "label": "Claude", "go": "Say", "shortcuts": {"search": "ctrl + shift+ F"},
+                    "replies": [["Thanks", "Thanks!\nrm -rf"], None, ["כן", "כן, תמשיך"]]})
+    expect(mine["replies"][0][1], "Thanks! rm -rf", "a line break would press Enter")
+    k.load = lambda apps: mine
+    expect(press("reply thanks", "ghostty"), "Sent to Claude: Thanks! rm -rf", "own message")
+    expect(press("reply כן", "ghostty"), "Sent to Claude: כן, תמשיך", "Hebrew message")
+    expect(press("reply Go ahead", "ghostty")[:1], "!", "a message that is gone")
+    expect(press("next", "zen"), "Next Claude tab", "known shortcut")
+    expect(press("search", "ghostty"), "Search Ghostty", "own shortcut")
+    expect(k.shown(("ghostty",), [])["can"], ["next", "previous", "new", "search"], "shortcuts told to the phone")
+    expect(k.combo("Ctrl+Shift+]"), "ctrl+shift+bracketright", "shortcut")
+    for what, wrong in {"shortcut": {"shortcuts": {"next": "Ctrl+Banana"}}, "name": {"label": "much too long"}, "no tap": {"replies": []},
+                        "twice": {"replies": [["Yes", "a"], ["yes", "b"]]}, "no text": {"replies": [["Yes", ""]]}, "form": {"replies": "x"}}.items():
+        expect(refused(**wrong), True, "should be refused: " + what)
+    expect(press("app", "ghostty"), "Already in Ghostty", "tapped while there, with no chat box known")
+    expect(press("app", "zen"), "Ghostty", "tapped from another app")
+    mine = {**mine, "app": None}
+    expect(press("app", "zen")[:1], "!", "no app chosen")
     print(f"{total - bad}/{total} right")
     sys.exit(bool(bad))

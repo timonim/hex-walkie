@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.hexwalkie"
-    android:versionCode="15" android:versionName="5.5">
+    android:versionCode="16" android:versionName="5.6">
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="36" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -21,6 +21,8 @@
         </activity>
         <activity android:name=".MainActivity" android:exported="false" android:screenOrientation="portrait"
             android:showWhenLocked="true" />
+        <activity android:name=".KeysActivity" android:exported="false" android:screenOrientation="portrait" android:showWhenLocked="true"
+            android:windowSoftInputMode="adjustResize" />
         <service android:name=".ButtonService" android:exported="true" android:foregroundServiceType="microphone"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>

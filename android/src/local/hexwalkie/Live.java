@@ -25,6 +25,8 @@ final class Live {
         void onConnection(boolean connected, String problem);
         /** The windows on the PC's current workspace, or null if unknown. */
         void onStrip(JSONObject strip);
+        /** What the app key and the message key are called now, or null if that isn't known. */
+        void onKeys(JSONObject keys);
         void onReply(JSONObject reply);
         void onError(String message);
     }
@@ -114,6 +116,7 @@ final class Live {
     private void receive(String text) throws JSONException {
         JSONObject m = new JSONObject(text);
         if (m.has("strip")) { JSONObject strip = m.optJSONObject("strip"); main.post(() -> { if (!closed) listener.onStrip(strip); }); }
+        if (m.has("keys")) { JSONObject k = m.optJSONObject("keys"); main.post(() -> { if (!closed) listener.onKeys(k); }); }
         if (m.has("reply")) { JSONObject r = m.optJSONObject("reply"); main.post(() -> { if (!closed && r != null) listener.onReply(r); }); }
         if (m.has("error")) { String e = m.optString("error"); main.post(() -> { if (!closed) listener.onError(e); }); }
     }

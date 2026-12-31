@@ -42,9 +42,10 @@ def layout(windows, workspaces, names, terminals=()):
 
 class Live:
     def __init__(self, pad, rfile, wfile, terminals=(), on_key=lambda: None, on_command=None, desk=None,
-                 on_click=lambda: None):
+                 on_click=lambda: None, keys=lambda: None):
         self.pad, self.rfile, self.wfile, self.terminals = pad, rfile, wfile, terminals
         self.on_key, self.on_command, self.desk, self.on_click = on_key, on_command, desk, on_click
+        self.keys = keys  # what the phone's own keys are called now
         self.pressed = False
         self.pointer_off = False  # already reported
         self.todo = queue.Queue()
@@ -84,10 +85,15 @@ class Live:
                 return
 
     def beat(self):
-        while not self.closed.wait(1):
+        told = self  # nothing yet; None is an answer too
+        while True:
             try:
-                self.send({})
+                now = self.keys()
+                self.send({} if now == told else {"keys": now})
+                told = now
             except (OSError, ValueError):
+                return
+            if self.closed.wait(1):
                 return
 
     def take(self, n):

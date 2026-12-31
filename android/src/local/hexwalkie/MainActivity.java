@@ -132,8 +132,9 @@ public class MainActivity extends Activity {
         root.addView(act, below(10, 60));
 
         LinearLayout setup = row();
-        join(setup, plain("Fit to my thumb").tap(() -> { startActivity(new Intent(this, TouchActivity.class).putExtra(TouchActivity.FIT, true)); finish(); }), 0, 2);
-        join(setup, plain("All gestures").tap(this::gestures), 1, 2);
+        join(setup, plain("Fit to thumb").tap(() -> { startActivity(new Intent(this, TouchActivity.class).putExtra(TouchActivity.FIT, true)); finish(); }), 0, 3);
+        join(setup, plain("Your keys").tap(() -> startActivity(new Intent(this, KeysActivity.class))), 1, 3);
+        join(setup, plain("Gestures").tap(this::gestures), 2, 3);
         root.addView(setup, below(10, 48));
         root.addView(new Dial(this, look, "Pointer speed", w.pointerSpeed(), v -> w.prefs.edit().putInt("pointer", v).apply()), below(10, 48));
         root.addView(new Dial(this, look, "Scroll speed", w.prefs.getInt("scroll", 0), v -> w.prefs.edit().putInt("scroll", v).apply()), below(4, 48));
@@ -222,7 +223,7 @@ public class MainActivity extends Activity {
                 + "SIDE STRIP\nSlide to scroll, flick to keep going\nKeep circling with the thumb: scroll without end\nHold, then slide up or down: jump to the top or bottom, or the dark screen\n\n"
                 + "APPS\nHold: every open app appears, the last used nearest the thumb. Slide to one and let go\nSlide back, or let go without sliding: nothing happens\nTap: back to the previous app\n\nAROUND THE PAD\nThe app in front, where a dictation goes: tap for all windows, slide to move, resize or close it\nThe language: tap to change it\nIn the dark screen, a ring of windows outside the pad: sweep, then tap to go there\n\n"
                 + "TALK\nHold it while you speak\n\n"
-                + "KEYS\nT3: tap to go to T3 Code, slide up or down through its threads, hold for a new thread or search\nGo: tap to tell T3 Code to go ahead, slide for other replies\nChat (after • • •): tap to go to the chat box, slide up or down for the previous or next thread, chat or tab, sideways for the windows, hold for a new one\nClick a chat box once and dictate, and Chat finds it from then on\nEnter: slide up for a new line\n⌫: slide left to delete words\n• • •: tap for Esc, Tab, arrows, Ctrl and Window (move, resize, close), slide to move the text cursor, hold for Dark, Language and more\n\n"
+                + "KEYS\nApp key (the first green one): tap to go to its app, slide up or down through its chats or tabs, hold for a new one or search\nMessage key (the second green one): tap to send its first message to that app, slide for the others. From another app it only goes there\nMore > Your keys changes the app and the messages\nChat (after • • •): tap to go to the chat box, slide up or down for the previous or next thread, chat or tab, sideways for the windows, hold for a new one\nClick a chat box once and dictate, and Chat finds it from then on\nEnter: slide up for a new line\n⌫: slide left to delete words\n• • •: tap for Esc, Tab, arrows, Ctrl and Window (move, resize, close), slide to move the text cursor, hold for Dark, Language and more\n\n"
                 + "SIDE BUTTONS\nBixby: hold to dictate, tap for Enter, twice for language, three times to open the touchpad\n"
                 + "Volume Down: hold for a command, tap to confirm one\n\n"
                 + "SAY\n“Scratch that”, “other language”, “click”, “next thread”, “chat box”, “copy this line”, “remember this as work mode”, “what can I say”").show();

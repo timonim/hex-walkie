@@ -20,7 +20,6 @@ STEPS = [  # app, next, previous, new
     ("t3code", "ctrl+shift+bracketright", "ctrl+shift+bracketleft", "ctrl+n"),
     ("telegram", "ctrl+Tab", "ctrl+shift+Tab", None),
 ]
-T3 = "t3code"
 clicked = None  # (x, y, time) of the last click from the phone
 
 
@@ -116,63 +115,3 @@ def step(pc, way):
     if not combo:
         raise Refused(f"No key for that is known in {pc.name(w)}")
     return commands.key_action(pc, combo, f"{way.capitalize()} chat" if row else f"{way.capitalize()} tab")
-
-
-def t3(pc, combo=None, label="T3 Code"):
-    """T3 Code from anywhere: bring it to the front, then press combo there. It puts a dictation in its message box by itself."""
-    if T3 in ((pc.focused or {}).get("app_id") or "").lower():
-        return commands.key_action(pc, combo, label) if combo else go(pc)
-    w = next((w for w in pc.windows if T3 in (w.get("app_id") or "").lower()), None)
-    if not w:
-        app = next((a for a in pc.apps if T3 in a["wmclass"].lower()), None)
-        if not app:
-            raise Refused("T3 Code isn't installed")
-        return Action("Opening T3 Code", commands.launch(app), repeat=False)
-
-    def run():
-        commands.sh("umbriel", "msg", "window-focus", w["id"])
-        if not combo:
-            return
-        until = time.monotonic() + 1
-        while not any(o["id"] == w["id"] and o.get("focused") for o in commands.ask_json("umbriel", "windows", "--json")):
-            if time.monotonic() > until:  # never press keys in another app
-                raise Refused("T3 Code didn't come to the front")
-            time.sleep(0.03)
-        time.sleep(0.05)
-        commands.keys(combo)()
-    return Action(label, run)
-
-
-def t3_step(pc, way):
-    row = next(s for s in STEPS if s[0] == T3)
-    return t3(pc, row[("next", "previous", "new").index(way) + 1], f"{way.capitalize()} T3 thread")
-
-
-# ---- ready answers ----
-
-QUICK = {  # what the phone's Go key says (labels in TouchActivity.java, in lower case): what is sent
-    "go ahead": "Go ahead.",
-    "continue": "Continue.",
-    "yes": "Yes.",
-    "no": "No.",
-    "you choose": "Do what you recommend.",
-    "explain": "Explain that more simply.",
-    "test it": "Test it, and fix what doesn't work.",
-    "commit": "Commit this.",
-    "status": "Where are we? Give me a short summary.",
-}
-send = None  # set by server.py: send(text, joined) pastes and presses Enter
-unsent = lambda: False  # also: whether a dictation still waits in front of the cursor
-
-
-def quick(pc, said):
-    """Only into the thread you can see: from another app it just brings T3 Code to the front."""
-    text, joined = QUICK[said], unsent()
-    if T3 in ((pc.focused or {}).get("app_id") or "").lower():
-        return Action(f"Sent to T3: {text}", lambda: send(text, joined), repeat=False)
-    there = t3(pc)
-
-    def run():
-        there.run()
-        raise Refused("Not sent yet: here is T3 Code. Check the thread, then once more")
-    return Action("Go to T3 Code first", run, repeat=False)

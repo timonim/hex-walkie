@@ -41,11 +41,14 @@ thumb does it again). The arcs stop 82 dp above the bottom, because Android take
 - In the dark screen, where you cannot see the apps, an arc of windows lies outside the pad: sweep to walk through them, tap to
   go there, flick outward or inward for the next or previous workspace, hold for the window menu.
 - Scroll strip: slide, flick, or keep circling to scroll without end; circle the other way to go back.
-- T3: always T3 Code, from any app. Tap to go there (or start it) and dictate, slide up or down for the previous or next
-  thread, hold for a new thread or search.
-- Go: a ready answer for T3 Code, sent at once. Tap for "Go ahead", slide for Yes, No, Continue, You choose, Explain, Test it,
-  Commit or Status; the words are `QUICK` in `chat.py`. From another app it only brings T3 Code to the front, so nothing is
-  sent to a thread you can't see.
+- The two green keys are yours to set up, under More > Your keys. They start as T3 (T3 Code) and Go ("Go ahead").
+  - App key: always the same app, from anywhere. Tap to go there (or start it) and dictate, slide up or down for the previous or
+    next chat, thread or tab, hold for a new one or search. The shortcuts for that are known for T3 Code, Telegram, browsers and
+    terminals (`keys.py`); for other apps type them in.
+  - Message key: sends a ready message to that app at once: tap for the first, slide for up to eight others. From another app it
+    only brings the right one to the front, so nothing is sent to a chat you can't see. If the app's chat box is known (see Chat), it
+    is clicked first; otherwise the message goes where the cursor is.
+  - By voice: "main app", "next main chat", "quick reply" and a message's name.
 - Talk, by the thumb's joint: hold it while you speak, like Bixby. Touching the pad meanwhile drops it, because then it was the palm.
 - Chat (after the dots key): for the other apps. Tap to go to the app's chat box, slide up or down for the previous or next thread (T3 Code), chat (Telegram) or tab
   (browsers, terminals), sideways for the windows, hold for a new one. A chat box is remembered once you click low in the middle of a window and then
@@ -75,7 +78,7 @@ the raw text is pasted with only the word replacements, and the reason is in `jo
 More > Pointer speed and Scroll speed: the middle is the default (`DEFAULT` in `Motion.java`, `GAIN` in `RailView.java`), and the
 slider catches there. The ends are half and twice as fast.
 
-Not in git (see `.gitignore`), so back these up separately if they matter: `my-commands.json`, `chat-boxes.json`, `token`, `key.pem`, `cert.pem` and
+Not in git (see `.gitignore`), so back these up separately if they matter: `my-commands.json`, `chat-boxes.json`, `keys.json`, `token`, `key.pem`, `cert.pem` and
 `android/signing.jks`. The server creates a new `token` if it is missing; the phone must then be paired again.
 
 `toolchain/` holds what `build.sh` needs: `jdk/` (Temurin 21), `platform/android-36/` (platform-36_r02.zip) and
