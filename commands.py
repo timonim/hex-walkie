@@ -499,6 +499,11 @@ def copy_here(pc, what):
     return click(times=2 if what == "word" else 3, then=copy, label=f"Copy this {what}")
 
 
+def chat():
+    import chat as c  # it needs this file first
+    return c
+
+
 # ---- your own commands ----
 
 def load_mine():
@@ -663,6 +668,11 @@ RULES = [
     (GO + r"(first|second|third|fourth|fifth|sixth|seventh|eighth) tab",
      lambda pc, o: key_action(pc, "alt+" + ORDINALS[o], "Tab " + ORDINALS[o])),
     (GO + r"last tab", lambda pc: key_action(pc, "alt+9", "Last tab")),
+    # Chats
+    (r"(?:go to )?(?:chat|message|text) (?:box|field)|write here", lambda pc: chat().go(pc)),
+    (r"(?:chat|message|text) (?:box|field) (?:is )?here", lambda pc: chat().set_here(pc)),
+    (GO + r"(next|previous) (?:chat|thread|conversation)|(?:start |open )?(?:a )?(new) (?:chat|thread|conversation)",
+     lambda pc, a, b: chat().step(pc, a or b)),
     # Pages
     (r"(?:go )?back|(?:go to )?previous page", lambda pc: edit(pc, "alt+Left", None, "Back")),
     (r"(?:go )?forward|(?:go to )?next page", lambda pc: edit(pc, "alt+Right", None, "Forward")),

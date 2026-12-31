@@ -6,6 +6,7 @@ test_commands.py heard.tsv  check "phrase <tab> what Hex heard" lines instead
 """
 import sys
 import commands as c
+import live
 
 CASES = [
     # phrase, focused app, expected action ("?" = confirmation needed, "!" = must be refused)
@@ -34,6 +35,9 @@ CASES = [
     ("new tab", "zen", "New tab"), ("close tab", "zen", "Close tab"), ("close tab", "ghostty", "?Close tab in Ghostty"),
     ("next tab", "zen", "Next tab"), ("previous tab", "zen", "Previous tab"), ("tab three", "zen", "Tab 3"),
     ("reopen tab", "zen", "Reopen tab"), ("last tab", "zen", "Last tab"), ("go to the second tab", "zen", "Tab 2"),
+    ("next chat", "t3code", "Next chat"), ("previous thread", "t3code", "Previous chat"), ("new thread", "t3code", "New chat"),
+    ("next chat", "zen", "Next tab"), ("chat box is here", "zen", "Chat box remembered for Zen Browser"),
+    ("chat box", "zen", "!"), ("chat box", "t3code", "Just dictate, T3 Code puts it in the message box"),
     ("go back", "zen", "Back"), ("refresh the page", "zen", "Refresh"), ("zoom in", "zen", "Zoom in"),
     ("copy", "zen", "Copy"), ("paste", "ghostty", "Paste"), ("undo", "zen", "Undo"), ("undo", "ghostty", "!"),
     ("select all", "zen", "Select all"), ("save", "zen", "Save"), ("save", "ghostty", "!"),
@@ -75,18 +79,19 @@ class FakePC(c.PC):
 
     def __init__(self, focused):
         self.terminals = ("ghostty",)
-        self.windows = [{"id": str(i), "app_id": a, "title": t, "focused": focused in a, "workspace": "a", "column": i} for i, (a, t) in enumerate(WINDOWS)]
+        self.windows = [{"id": str(i), "app_id": a, "title": t, "focused": focused in a.lower(), "workspace": "a", "column": i} for i, (a, t) in enumerate(WINDOWS)]
         self.focused = next(w for w in self.windows if w["focused"])
         self._apps = self.installed
 
 
+c.chat().load = lambda: {}
 c.load_mine = lambda: {"morning": ["app:zen", "next tab"]}
 c.workspaces = lambda: (lambda s: (s[0], s))([{"id": str(i), "index": i, "output": "DP-1"} for i in (1, 2)])
 
 
 def decide(text, focused):
     try:
-        a = c.understand(FakePC(focused), text)
+        a = c.understand(FakePC(focused.lower()), text)
         return ("?" if a.confirm else "") + a.label
     except c.Refused as e:
         return f"! {e}"
@@ -106,5 +111,12 @@ if __name__ == "__main__":
             if not (got.startswith("!") if want == "!" else got == want):
                 bad += 1
                 print(f"{phrase!r} heard {text!r} in {focused}: wanted {want!r}, got {got!r}")
+    def w(i, ws, **more): return {"id": i, "app_id": i, "workspace": ws, "output": "A", **more}
+    strip = live.layout([w("far", "2"), w("b", "1", column=1, focused=True), w("a", "1"), w("hid", "2", minimized=True), w("pad", "1", scratchpad="s")],
+                        [{"id": "1", "index": 1, "output": "A", "focused": True}, {"id": "2", "index": 2, "output": "A"}], lambda x: x["id"])
+    total += 1
+    if [[x["id"] for x in strip[k]] for k in ("windows", "open")] != [["a", "b"], ["a", "b", "far"]]:
+        bad += 1
+        print("wrong windows:", strip)
     print(f"{total - bad}/{total} right")
     sys.exit(bool(bad))

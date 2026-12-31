@@ -5,10 +5,12 @@ Push-to-talk dictation from a phone (Galaxy S10e, LineageOS) into the focused wi
 - `server.py`: HTTPS server on port 8765. Runs as the `hex-walkie` systemd user service.
 - `commands.py`: spoken commands. `RULES` is the full list, `ALIASES` and `SITES` hold extra names. `test_commands.py` checks them.
 - `pointer.py`: virtual scroll wheel, needs `/dev/uinput` (the `input` group) and python-evdev.
-- `touchpad.py`: the phone as a real multi-touch touchpad plus a few keys, through `/dev/uinput`. `live.py`: the open
-  connection behind it, which also sends the phone the list of windows.
+- `desk.py`: the pointer for one thumb, moved by exact pixels through the compositor (wlr-virtual-pointer), which also tells
+  where it is. `chat.py`: finding an app's chat box again, and stepping through threads and chats.
+- `touchpad.py`: with more fingers, the phone as a real multi-touch touchpad, plus a few keys, through `/dev/uinput`.
+  `live.py`: the open connection behind it all, which also sends the phone the list of windows.
 - `index.html`: backup web client. Pair it by scanning `qr.png`.
-- `android/`: the phone app. `Fan.java` is the geometry of the arcs, `Pie.java` the hold-and-slide menu. `build.sh` builds it, `install.sh` installs and pairs it over USB.
+- `android/`: the phone app. `Motion.java` is the pointer's speed, `Fan.java` is the geometry of the arcs, `Pie.java` the hold-and-slide menu. `build.sh` builds it, `install.sh` installs and pairs it over USB.
 
 Bixby button: hold to talk, tap for Enter, double tap to cycle Auto, English, Hebrew.
 
@@ -21,20 +23,26 @@ After a double tap: short-long = Auto, one long = English, three quick = Hebrew.
 Auto detects the language of each clip (`lid.py`) and treats unsure ones as Hebrew. The mode is separate from the model
 selected in Hex, and the models it uses are set at the top of `server.py`.
 The app opens on the touchpad screen, made for one hand. Everything to touch lies on arcs around the thumb's joint: the
-windows at its reach, then the pad with the scroll strip at the side, then the keys. The palm's corner does nothing. The
+pad with the scroll strip at the side, then the keys. The palm's corner does nothing. The
 first time, sweep the thumb in an arc from the side edge to the bottom; that sets the size and the hand (More > Fit to my
 thumb does it again). The arcs stop 82 dp above the bottom, because Android takes downward swipes there.
 
-- Pad: a laptop touchpad. Stretch to the end of your reach and stay, and the pointer keeps going. Tap, then hold and move,
-  to drag. Hold Volume Up and one thumb counts as three fingers.
+- Pad: slow is fine, quick crosses the screen, and a flick makes the pointer fly on until you touch again. Slide off
+  the pad's edge and stay, and it keeps going. The numbers are at the top of `Motion.java`. Tap, then touch and move, to drag. Hold Volume Up and one thumb counts as three fingers.
 - Hold still, then slide: a menu around the thumb where only the direction counts. On the pad it follows the app (Copy is
-  always up-left, Paste up-right) and letting go without sliding is a right click. On a window: move, resize, full screen,
-  close. On the scroll strip: top, bottom, dark screen. On the dots key: dark, language, launcher, screenshot, More.
-- Window arc: sweep to walk through them, tap to go there, flick outward or inward for the next or previous workspace,
-  hold and let go for all windows.
+  always up-left, Paste up-right) and letting go without sliding is a right click. On the scroll strip: top, bottom, dark screen. On the dots key: dark, language, launcher, screenshot, More.
+- Apps: hold it and every open app appears, from all workspaces, the last used nearest the thumb. Slide to one and let go.
+  Let go without sliding, or slide back, for nothing. Tap to go back to the previous app (`AppGrid.java`).
+- Window (after the dots key): move, resize, full screen, close, all windows, for the window in front.
+- In the dark screen, where you cannot see the apps, an arc of windows lies outside the pad: sweep to walk through them, tap to
+  go there, flick outward or inward for the next or previous workspace, hold for the window menu.
 - Scroll strip: slide, flick, or keep circling to scroll without end; circle the other way to go back.
-- Keys: Enter, up for a new line. Backspace, left to delete words. Dots: slide to move the text cursor, tap for modifiers
-  and arrows. Ctrl, Shift, Alt and Super stay down until the next key.
+- Chat: tap to go to the app's chat box, slide up or down for the previous or next thread (T3 Code), chat (Telegram) or tab
+  (browsers, terminals), sideways for the windows, hold for a new one. A chat box is remembered once you click low in the middle of a window and then
+  dictate, or with hold > Box is here; they are in `chat-boxes.json`. T3 Code takes a dictation without any click, unless
+  another text field or a terminal has the cursor.
+- Keys: Enter, up for a new line. Backspace, left to delete words. Dots: slide to move the text cursor, tap for Esc,
+  modifiers, arrows and Window. Ctrl, Shift, Alt and Super stay down until the next key.
 - For 20 seconds after a dictation a second arc offers Send, the other language and Remove. By voice it works for 60 seconds.
   Only in the same window.
 - Triple tap Bixby: opens this screen, also from a dark, locked phone.
@@ -45,16 +53,16 @@ Pointing by voice: "click", "double click", "right click", "copy this line". Aft
 
 The app needs no PIN: it shows over the lock screen, so whoever holds the phone controls the PC.
 
-libinput and Umbriel interpret the fingers. The server sets `natural_scroll`, `drag_lock` and, from the speed slider,
-`sensitivity` under `input.touchpad`. That lasts until Umbriel restarts, and the first two are left alone if the config sets
-them. If the phone goes quiet for 3 seconds, everything is released.
+libinput and Umbriel interpret two or more fingers. With one thumb, clicking and dragging are decided in
+`PadView.java`. The server sets `natural_scroll` and `drag_lock` under `input.touchpad`. That lasts until Umbriel restarts,
+and they are left alone if the config sets them. If the phone goes quiet for 3 seconds, everything is released.
 
 Working with the screen off needs root; a LineageOS update can remove it.
 
 Dictations go through Hex's own clean-up, which needs `hex settings set labs.api_processing true`. If Hex can't do it,
 the raw text is pasted with only the word replacements, and the reason is in `journalctl --user -u hex-walkie`.
 
-Not in git (see `.gitignore`), so back these up separately if they matter: `my-commands.json`, `token`, `key.pem`, `cert.pem` and
+Not in git (see `.gitignore`), so back these up separately if they matter: `my-commands.json`, `chat-boxes.json`, `token`, `key.pem`, `cert.pem` and
 `android/signing.jks`. The server creates a new `token` if it is missing; the phone must then be paired again.
 
 `toolchain/` holds what `build.sh` needs: `jdk/` (Temurin 21), `platform/android-36/` (platform-36_r02.zip) and

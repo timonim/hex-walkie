@@ -93,10 +93,12 @@ final class KeyArc extends View {
             fan.draw(c, box, r0 + in, r1 - in, at + gap, to - gap, look.dp(k == pressed ? 8 : 16));
             float room = (float) Math.toRadians(to - at) * mid - look.dp(8);
             text.setColor(ink[k.style]);
-            text.setTextSize(look.dp(k.label.length() > 5 ? 13 : 16));
-            String s = TextUtils.ellipsize(k.label, text, Math.max(room, r1 - r0 - look.dp(6)), TextUtils.TruncateAt.END).toString();
+            float fits = Math.max(room, r1 - r0 - look.dp(6));
+            text.setTextSize(look.dp(16));
+            if (k.label.length() > 5 || text.measureText(k.label) > fits) text.setTextSize(look.dp(13));
+            String s = TextUtils.ellipsize(k.label, text, fits, TextUtils.TruncateAt.END).toString();
             // Short words stay upright; long ones follow the arc.
-            if (text.measureText(s) > look.dp(46)) fan.write(c, s, text, mid, at, to);
+            if (text.measureText(s) > look.dp(50)) fan.write(c, s, text, mid, at, to);
             else c.drawText(s, fan.x(mid, (at + to) / 2), fan.y(mid, (at + to) / 2) - (text.ascent() + text.descent()) / 2, text);
             at = to;
         }

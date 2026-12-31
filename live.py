@@ -1,7 +1,8 @@
 """The open connection behind the phone's touchpad screen: touches and keys in, the PC's windows out.
 
 Phone to PC, big endian:  T count (slot x:u16 y:u16)*   K index down   F length window-id   W workspace-index
-                          C length command-text   S speed:i8   P
+                          M dx:i16 dy:i16 (pointer, 1/8 pixels)   B down (left button)   C length command-text
+                          S speed:i8 (older apps)   P
 PC to phone: one JSON object per line, at least one a second so the phone notices a dead link.
 """
 import json
@@ -17,7 +18,7 @@ QUIET = 3  # seconds; the phone sends something every half second
 
 
 def layout(windows, workspaces, names, terminals=()):
-    """The focused workspace's windows in strip order, or None if it can't be told."""
+    """The windows of the focused workspace in strip order, and all open ones, or None if it can't be told."""
     here = next((s for s in workspaces if s.get("focused")), None)
     if here is None:
         return None
@@ -26,19 +27,26 @@ def layout(windows, workspaces, names, terminals=()):
     focused = (next((w for w in shown if w.get("focused")), {}).get("app_id") or "").lower()
     kind = ("terminal" if any(t in focused for t in terminals) else
             "browser" if any(b in focused for b in commands.BROWSERS) else "other" if focused else None)
+    def tell(w):
+        return {"id": w["id"], "name": names(w), "title": w.get("title") or "", "w": w.get("w", 0), "focused": bool(w.get("focused"))}
+
     return {
         "kind": kind,  # which keys are useful
-        "windows": [{"id": w["id"], "name": names(w), "title": w.get("title") or "", "w": w.get("w", 0),
-                     "focused": bool(w.get("focused"))} for w in shown],
+        "windows": [tell(w) for w in shown],
+        # every workspace; the ones here first, in strip order
+        "open": [tell(w) for w in shown + [w for w in windows if w not in shown and not w.get("minimized") and not w.get("scratchpad")]],
         "workspaces": [{"index": s["index"], "focused": s is here, "windows": s.get("window_count", 0)}
                        for s in sorted(workspaces, key=lambda s: s["index"]) if s["output"] == here["output"]],
     }
 
 
 class Live:
-    def __init__(self, pad, rfile, wfile, terminals=(), on_key=lambda: None, on_command=None):
+    def __init__(self, pad, rfile, wfile, terminals=(), on_key=lambda: None, on_command=None, desk=None,
+                 on_click=lambda: None):
         self.pad, self.rfile, self.wfile, self.terminals = pad, rfile, wfile, terminals
-        self.on_key, self.on_command = on_key, on_command
+        self.on_key, self.on_command, self.desk, self.on_click = on_key, on_command, desk, on_click
+        self.pressed = False
+        self.pointer_off = False  # already reported
         self.todo = queue.Queue()
         self.sending = threading.Lock()
         self.closed = threading.Event()
@@ -63,6 +71,7 @@ class Live:
             pass  # gone, or quiet for too long
         finally:
             self.pad.drop(self)
+            self.press(False)
             self.closed.set()
             self.todo.put(None)
 
@@ -99,6 +108,11 @@ class Live:
                 index, down = self.take(2)
                 self.on_key()
                 self.pad.key(self, index, bool(down))
+            elif kind == b"M":
+                dx, dy = struct.unpack(">hh", self.take(4))
+                self.point(lambda: self.desk.move(dx / 8, dy / 8))
+            elif kind == b"B":
+                self.press(bool(self.take(1)[0]))
             elif kind == b"F":
                 self.compositor("window-focus-warp", self.take(self.take(1)[0]).decode("ascii", "replace"))
             elif kind == b"W":
@@ -112,6 +126,24 @@ class Live:
                 self.set("input.touchpad.sensitivity", f"{max(-100, min(100, speed)) / 100:.2f}")
             elif kind != b"P":
                 raise ValueError("bad frame")
+
+    def point(self, act):
+        try:
+            act()
+            self.pointer_off = False
+        except OSError as e:
+            if not self.pointer_off and not self.closed.is_set():
+                self.pointer_off = True
+                self.send({"error": f"The pointer doesn't work: {e}"})
+
+    def press(self, down):
+        if down == self.pressed:
+            return
+        self.pressed = down
+        self.point(lambda: self.desk.button(down))
+        if not down:
+            self.on_key()
+            self.point(self.on_click)
 
     def set(self, key, value):
         try:

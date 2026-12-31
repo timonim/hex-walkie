@@ -3,11 +3,12 @@ package local.hexwalkie;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 
-/** Sends every finger's place and leaves what it means to the PC, apart from what one thumb needs. */
+/** One thumb moves the pointer and clicks. With more fingers it sends their places and leaves what they mean to the PC. */
 final class PadView extends View {
     interface Host extends Pie.Host {
         void touches(byte[] frame);
@@ -17,8 +18,8 @@ final class PadView extends View {
         void chordUsed();
     }
 
-    private static final int MAX_FINGERS = 5, HOLD_MS = 420, AFTER_TAP_MS = 350;
-    private static final float STILL_MM = 1.5f;
+    private static final int MAX_FINGERS = 5, HOLD_MS = 420, AFTER_TAP_MS = 350, TAP_MS = 220;
+    private static final float STILL_MM = 1.2f;
 
     private Host host;
     private final Finger finger;
@@ -29,7 +30,7 @@ final class PadView extends View {
     private int fingers;
     private float downX, downY, screenX, screenY;
     private long downAt, tapAt;
-    private boolean still, single, chord, spent, pie;
+    private boolean still, single, chord, spent, pie, again; // again: the button was still down from the tap before
     private Fan fan;
     private float r0, r1, a0, a1;
     void place(Fan f, float r0, float r1, float a0, float a1) { fan = f; this.r0 = r0; this.r1 = r1; this.a0 = a0; this.a1 = a1; invalidate(); }
@@ -42,31 +43,71 @@ final class PadView extends View {
         if (!still || !single || chord || spent) return;
         spent = true; // the rest of this touch means nothing
         fingers = 0;
-        host.touches(Finger.lifted());
         pie = host.pieOpen(this, screenX, screenY);
         invalidate();
     };
 
+    // ---- the pointer, for one thumb ----
+
+    final Motion motion = new Motion();
+    private float lastX, lastY, owedX, owedY; // in mm; and pixels too small to send yet
+    private long lastAt, stepAt;
+    private boolean coasting, caught; // caught: this touch stopped a throw, so it isn't a click
+
+    private void point(float dx, float dy) {
+        owedX += dx * 8;
+        owedY += dy * 8;
+        int x = clamp(owedX), y = clamp(owedY);
+        if (x == 0 && y == 0) return;
+        owedX -= x;
+        owedY -= y;
+        host.touches(new byte[] {'M', (byte) (x >> 8), (byte) x, (byte) (y >> 8), (byte) y});
+    }
+    private static int clamp(float v) { return Math.round(Finger.clamp(v, -32000, 32000)); }
+
+    private final Runnable coast = this::coast;
+    private void coast() {
+        long now = SystemClock.uptimeMillis();
+        float[] d = coasting ? motion.coast(Math.min(40, now - stepAt)) : null;
+        stepAt = now;
+        if (d == null) { coasting = false; return; }
+        point(d[0], d[1]);
+        postOnAnimation(coast);
+    }
+
+    // The button goes down with a tap and up a moment later, so touching again in between can turn it into a drag.
+    private static final int CLICK_MS = 170, DRAG_LIFT_MS = 400;
+    private boolean button, dragging;
+    private final Runnable release = () -> button(false);
+    private void button(boolean down) {
+        removeCallbacks(release);
+        if (!down) dragging = false;
+        if (button == down) return;
+        button = down;
+        host.touches(new byte[] {'B', (byte) (down ? 1 : 0)});
+        invalidate();
+    }
+    /** The connection ended: the PC has let go by itself. */
+    void forget() { removeCallbacks(release); button = dragging = coasting = false; stopGlide(); }
+
     // ---- at the end of the thumb's reach the pointer keeps going ----
 
-    private static final int REST_MS = 250;
-    private static final float WAY_MM = 1.2f, SLOW = 25, FAST = 110; // mm per second
-    private float offX, offY; // how far the finger on the PC is from the real one, in mm
+    private static final int REST_MS = 90;
+    private static final float WAY_MM = 1.2f;
     private float restX, restY, wayX, wayY;
-    private long restAt, glideAt, stepAt, landedAt;
+    private long restAt, glideAt;
     private boolean gliding;
-    private final Runnable lift = () -> { landedAt = 0; host.touches(Finger.lifted()); };
     private final Runnable glide = this::glide;
 
     private boolean atTheEnd() {
         float r = fan.r(px[0], py[0]), edge = look.dp(12);
-        return r > fan.reach - look.dp(23) || r < r0 - look.dp(56) || px[0] < edge || px[0] > getWidth() - edge || py[0] > getHeight() - edge;
+        return r > Math.min(r1 - look.dp(2), fan.reach + look.dp(30)) || r < r0 - look.dp(24) || px[0] < edge || px[0] > getWidth() - edge || py[0] > getHeight() - edge;
     }
     /** Follows which way the thumb is going, and starts the glide once it rests at the end of its reach. */
     private void track(long now) {
         float x = px[0] * finger.mmX, y = py[0] * finger.mmY, dx = x - restX, dy = y - restY;
         if (Math.hypot(dx, dy) > WAY_MM) {
-            if (gliding && dx * wayX + dy * wayY < 0) stopGlide(); // pulled back
+            if (gliding && dx * wayX + dy * wayY < 0) { stopGlide(); wayX = wayY = 0; } // pulled back
             wayX = 0.6f * wayX + dx;
             wayY = 0.6f * wayY + dy;
             restX = x;
@@ -80,27 +121,24 @@ final class PadView extends View {
     private void glide() {
         double way = Math.hypot(wayX, wayY);
         if (fingers != 1 || still || spent || chord || way < 0.5 || !atTheEnd()) { gliding = false; return; }
-        long now = android.os.SystemClock.uptimeMillis();
+        long now = SystemClock.uptimeMillis();
         if (!gliding) { gliding = true; glideAt = stepAt = now; host.feel(WindowBar.TICK); }
-        float speed = SLOW + (FAST - SLOW) * Math.min(1, (now - glideAt) / 1200f), step = speed * Math.min(40, now - stepAt) / 1000f;
+        float step = motion.glide(now - glideAt) * Math.min(40, now - stepAt) / 1000f;
         stepAt = now;
-        offX += (float) (wayX / way * step);
-        offY += (float) (wayY / way * step);
-        sendOne();
+        point((float) (wayX / way * step), (float) (wayY / way * step));
         postOnAnimation(glide);
     }
-    /** The PC's pad is 68 x 170 mm. At its edge the finger is put down again further back, which the pointer doesn't notice. */
-    private void sendOne() {
-        float x = px[0] * finger.mmX, y = py[0] * finger.mmY, vx = x + offX, vy = y + offY;
-        if (gliding && (vx < 3 || vx > 65 || vy < 3 || vy > 165)) {
-            host.touches(Finger.lifted());
-            offX = 34 - x - Math.signum(wayX) * (Math.abs(wayX) > Math.abs(wayY) / 3 ? 22 : 0);
-            offY = 85 - y - Math.signum(wayY) * (Math.abs(wayY) > Math.abs(wayX) / 3 ? 50 : 0);
-            landedAt = android.os.SystemClock.uptimeMillis();
+    private void one(MotionEvent e) {
+        long now = e.getEventTime();
+        float x = px[0] * finger.mmX, y = py[0] * finger.mmY;
+        if (!still && !gliding && (x != lastX || y != lastY)) {
+            float[] d = motion.move(x - lastX, y - lastY, now - lastAt);
+            point(d[0], d[1]);
         }
-        xs[0] = Finger.clamp(x + offX, 0, 67.9f);
-        ys[0] = Finger.clamp(y + offY, 0, 169.9f);
-        host.touches(Finger.frame(1, ids, xs, ys));
+        if (x != lastX || y != lastY) lastAt = now;
+        lastX = x;
+        lastY = y;
+        if (!still) track(now);
     }
 
     PadView(Context c, Look look, Host host) {
@@ -127,22 +165,49 @@ final class PadView extends View {
             spent = false;
             chord = host.chord();
             stopGlide();
-            if (landedAt != 0) { removeCallbacks(lift); lift.run(); }
-            offX = offY = wayX = wayY = 0;
+            caught = coasting;
+            coasting = false;
+            motion.start();
+            if (button && !chord) { removeCallbacks(release); again = true; } else again = false;
+            wayX = wayY = owedX = owedY = 0;
+            lastX = downX * finger.mmX;
+            lastY = downY * finger.mmY;
+            lastAt = downAt;
             restX = downX * finger.mmX;
             restY = downY * finger.mmY;
             restAt = downAt;
             removeCallbacks(held);
             // Right after a tap, holding means the start of a drag.
-            if (!chord && downAt - tapAt > AFTER_TAP_MS) postDelayed(held, HOLD_MS);
+            if (!chord && !again && !caught && downAt - tapAt > AFTER_TAP_MS) postDelayed(held, HOLD_MS);
         }
-        if (action == MotionEvent.ACTION_POINTER_DOWN) single = false;
+        if (action == MotionEvent.ACTION_POINTER_DOWN) { single = false; button(false); stopGlide(); }
         boolean none = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL;
         float dx = (e.getX() - downX) * finger.mmX, dy = (e.getY() - downY) * finger.mmY;
-        if (e.getPointerCount() == 1 && Math.hypot(dx, dy) > STILL_MM) still = false;
+        if (e.getPointerCount() == 1 && Math.hypot(dx, dy) > STILL_MM && still) {
+            still = false;
+            lastX = e.getX() * finger.mmX; // without a jump
+            lastY = e.getY() * finger.mmY;
+            lastAt = e.getEventTime();
+            if (again) { dragging = true; host.feel(WindowBar.TICK); }
+        }
         if (none) {
             removeCallbacks(held);
-            if (!spent && still && e.getEventTime() - downAt < 200) { tapAt = e.getEventTime(); host.tapped(); }
+            boolean tap = action == MotionEvent.ACTION_UP && single && still && !spent && !chord && e.getEventTime() - downAt < TAP_MS;
+            if (tap && !caught) {
+                boolean ends = dragging;
+                button(false);
+                if (!ends) { button(true); postDelayed(release, CLICK_MS); } // a second one makes a double click
+                tapAt = e.getEventTime();
+                host.tapped();
+            } else if (button) {
+                if (action == MotionEvent.ACTION_CANCEL) button(false);
+                else postDelayed(release, dragging ? DRAG_LIFT_MS : 1); // time to put the thumb back and drag on
+            } else if (action == MotionEvent.ACTION_UP && single && !still && !spent && !chord && !gliding
+                    && motion.thrown(e.getEventTime() - lastAt)) {
+                coasting = true;
+                stepAt = SystemClock.uptimeMillis();
+                postOnAnimation(coast);
+            }
         }
         if (pie) {
             if (action == MotionEvent.ACTION_MOVE) host.pieMove(e.getRawX(), e.getRawY());
@@ -170,22 +235,17 @@ final class PadView extends View {
             n++;
         }
         fingers = n;
-        if (n == 1 && single) {
-            track(e.getEventTime());
-            sendOne();
-        } else {
-            stopGlide();
-            long since = android.os.SystemClock.uptimeMillis() - landedAt;
-            if (n == 0 && landedAt != 0 && since < 220) postDelayed(lift, 220 - since); // sooner, it would count as a tap
-            else { landedAt = 0; host.touches(Finger.frame(n, ids, xs, ys)); }
-        }
+        if (single) {
+            if (n == 1) one(e);
+            else stopGlide();
+        } else host.touches(Finger.frame(n, ids, xs, ys));
         invalidate();
         return true;
     }
 
     @Override protected void onDraw(Canvas c) {
         if (fan != null) fan.draw(c, back, r0, r1, a0, a1, look.dp(24));
-        dot.setColor(chord || fingers >= 3 ? look.tertiary : fingers == 2 ? look.secondaryBox : look.primary);
+        dot.setColor(dragging || chord || fingers >= 3 ? look.tertiary : fingers == 2 ? look.secondaryBox : look.primary);
         for (int i = 0; i < fingers; i++) c.drawCircle(px[i], py[i], look.dp(28), dot);
     }
 }

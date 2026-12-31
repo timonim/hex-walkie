@@ -51,7 +51,6 @@ final class Live {
     void send(byte[] message) { if (connected) queue.add(message); }
     void key(int index, boolean down) { send(new byte[] {'K', (byte) index, (byte) (down ? 1 : 0)}); }
     void workspace(int index) { send(new byte[] {'W', (byte) index}); }
-    void speed(int percent) { send(new byte[] {'S', (byte) percent}); }
     void focus(String window) { send(text('F', window)); }
     /** Does what saying it would do. */
     void command(String text) { send(text('C', text)); }
@@ -129,6 +128,7 @@ final class Live {
                 batch.add(first == null ? new byte[] {'P'} : first); // P: still here
                 queue.drainTo(batch);
                 ByteArrayOutputStream b = new ByteArrayOutputStream();
+                for (int i = 0; i + 1 < batch.size(); i++) if (joined(batch.get(i), batch.get(i + 1))) batch.set(i, new byte[0]);
                 for (int i = 0; i < batch.size(); i++)
                     if (i + 1 == batch.size() || !sameFingers(batch.get(i), batch.get(i + 1))) b.write(batch.get(i));
                 out.write(b.toByteArray());
@@ -139,9 +139,19 @@ final class Live {
         }
     }
 
+    /** Adds a pointer move to the one after it, if both are that. */
+    private static boolean joined(byte[] a, byte[] b) {
+        if (a.length != 5 || b.length != 5 || a[0] != 'M' || b[0] != 'M') return false;
+        int x = at(a, 1) + at(b, 1), y = at(a, 3) + at(b, 3);
+        if (x != (short) x || y != (short) y) return false;
+        b[1] = (byte) (x >> 8); b[2] = (byte) x; b[3] = (byte) (y >> 8); b[4] = (byte) y;
+        return true;
+    }
+    private static int at(byte[] m, int i) { return (short) ((m[i] & 255) << 8 | m[i + 1] & 255); }
+
     /** When behind, only the latest position of the same fingers matters. */
     private static boolean sameFingers(byte[] a, byte[] b) {
-        if (a[0] != 'T' || b[0] != 'T' || a[1] != b[1]) return false;
+        if (a.length == 0 || b.length == 0 || a[0] != 'T' || b[0] != 'T' || a[1] != b[1]) return false;
         for (int i = 2; i < a.length; i += 5) if (a[i] != b[i]) return false;
         return true;
     }

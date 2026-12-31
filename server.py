@@ -18,6 +18,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import chat
 import commands
 import lid
 import live
@@ -365,6 +366,13 @@ class Notifier:
                 print(f"[hex-walkie] no notification: {e}", flush=True)
 
 
+def learn_chat_box():
+    try:
+        chat.dictated()
+    except (commands.Refused, OSError, KeyError) as e:
+        print(f"[hex-walkie] chat box not learned: {e}", flush=True)
+
+
 class Walkie:
     """One job at a time, so two pastes can't interleave."""
 
@@ -396,6 +404,7 @@ class Walkie:
             self.fixable = None
             try:
                 pasted = paste_text(text, auto_send)
+                learn_chat_box()
                 if not auto_send:
                     self.fixable = {"body": body, "ctype": ctype, "pasted": pasted, "language": language,
                                     "window": focused_window(), "until": time.monotonic() + FIX_SECONDS}
@@ -643,7 +652,7 @@ class WalkieHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Upgrade", "hex-walkie")
         self.send_header("Connection", "Upgrade")
         self.end_headers()
-        live.Live(TOUCHPAD, self.rfile, self.wfile, TERMINALS, WALKIE.moved_on, WALKIE.do).run()
+        live.Live(TOUCHPAD, self.rfile, self.wfile, TERMINALS, WALKIE.moved_on, WALKIE.do, chat.DESK, chat.click_happened).run()
 
     def route(self, body):
         if self.path == "/api/transcribe":

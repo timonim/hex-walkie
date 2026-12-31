@@ -12,6 +12,8 @@ import android.graphics.RectF;
 final class Fan {
     /** Android takes downward swipes that start below this for its own one-handed mode, and a thumb has to curl to get there. */
     private static final float LOW_DP = 82;
+    /** Beyond the thumb's easy reach: the pad goes on this far, or in the dark the windows' arc lies there. */
+    static final float BAR_DP = 49;
     final float cx, cy, reach, near, width, height, dp; // near: where the screen starts, for a joint outside it
     final boolean right;
     private final Path path = new Path();
@@ -20,7 +22,7 @@ final class Fan {
     private Fan(float cx, float cy, float reach, boolean right, float width, float height, float dp) {
         this.cx = cx; this.cy = cy; this.right = right; this.width = width; this.height = height; this.dp = dp;
         near = (float) Math.hypot(Math.max(0, Math.max(-cx, cx - width)), Math.max(0, cy - height));
-        float r = Math.min(reach + 8 * dp, cy - 150 * dp), side = (right ? cx : width - cx) - 8 * dp;
+        float r = Math.min(reach + 8 * dp, cy - 190 * dp), side = (right ? cx : width - cx) - (8 + BAR_DP) * dp;
         if (r > side && r < side * 1.2f) r = side; // a little less, and the whole arc fits the screen
         this.reach = Math.max(near + 215 * dp, r); // room to read above it
     }
@@ -28,7 +30,7 @@ final class Fan {
     static Fan of(ThumbFit fit, float width, float height, float dp) {
         if (fit.measured) {
             Fan f = new Fan(fit.cx, fit.cy, fit.radius, fit.right, width, height, dp);
-            float[] a = f.span(f.reach - 46 * dp, f.reach);
+            float[] a = f.span(f.reach + 3 * dp, f.reach + BAR_DP * dp);
             if (a[1] - a[0] > 45) return f; // otherwise too little of it is on this screen
         }
         return new Fan(fit.right ? width * 0.93f : width * 0.07f, height * 0.9f, width * 0.84f, fit.right, width, height, dp);

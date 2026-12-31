@@ -22,6 +22,7 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** The main screen, for one thumb: read at the top, touch on arcs around its joint. The side buttons dictate and take commands. */
@@ -48,12 +49,16 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
     private RailView rail;
     private WindowBar bar;
     private Pie pie;
+    private AppGrid grid;
     private String pieWindow; // the one the pie is about; null means the focused one
     private TextView status, heard, state, hint;
     private Look.Button warning, dark, more;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final boolean[] latched = new boolean[KEYS];
     private String problem = "Connecting…"; // null while connected
+    private JSONArray windows = new JSONArray(); // on the PC's workspace, left to right
+    private JSONArray everywhere = new JSONArray(); // on every workspace
+    private final List<String> recent = new ArrayList<>(); // ids of windows, the last one used first
     private String kind; // of the focused window; null while unknown
     private String oldStatus, builtA, builtB; // status from before this screen opened; what the rows were built from
     private boolean second, blind, chord, chordUsed;
@@ -92,7 +97,7 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
         info.addView(heard, below(4, 0));
         ((LinearLayout.LayoutParams) heard.getLayoutParams()).weight = 1;
         hint = look.label(15, 500, look.dim);
-        hint.setText("Tap: click. Tap, then hold: drag.\nHold still: right click, or slide to an action.\nVolume Up and slide: move the windows.");
+        hint.setText("Flick: the pointer flies on. Tap: click.\nTap, then touch and move: drag.\nHold Apps, then slide: go to any app.\nSlide on Chat: up or down for threads.");
         hint.setLineSpacing(dp(4), 1);
         info.addView(hint, below(4, -2));
         info.setOnClickListener(v -> { if (blind) blind(false); });
@@ -119,12 +124,15 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
         extra = new KeyArc(this, look);
         main = new KeyArc(this, look);
         for (View v : new View[] {pad, rail, bar, extra, main}) frame.addView(v);
+        bar.setVisibility(View.GONE);
         cover = new View(this); // takes no touches, so everything under it keeps working
         cover.setBackgroundColor(Color.BLACK);
         cover.setVisibility(View.GONE);
         frame.addView(cover);
         pie = new Pie(this, look);
         frame.addView(pie);
+        grid = new AppGrid(this, look);
+        frame.addView(grid);
         frame.addOnLayoutChangeListener((v, l, t, r, bt, ol, ot, or, ob) -> { if (r - l != or - ol || bt - t != ob - ot) frame.post(this::arrange); });
         setContentView(frame);
         WindowInsetsController bars = getWindow().getInsetsController();
@@ -140,15 +148,15 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
 
     // ---- fitting the thumb ----
 
-    /** From the thumb's reach inward: the windows, the pad with the scroll strip at the side, the keys, and nothing by the palm. */
+    /** From outside inward: the pad with the scroll strip at the side, the keys, and nothing by the palm. In the dark the keys are gone, so the windows get an arc outside the pad. */
     private void arrange() {
         int width = frame.getWidth(), height = frame.getHeight();
         if (width == 0) return;
         fan = Fan.of(fit, width, height, look.dp(1));
-        info.getLayoutParams().height = (int) (fan.cy - fan.reach) - dp(8);
-        bar.place(fan, fan.reach - dp(46), fan.reach);
+        info.getLayoutParams().height = (int) (fan.cy - fan.reach) - dp(Fan.BAR_DP + 8);
+        bar.place(fan, fan.reach + dp(3), fan.reach + dp(Fan.BAR_DP));
         float deep = fan.reach - fan.near;
-        float r = fan.near + Math.max(dp(10), Math.min(deep * 0.3f, deep - dp(172))); // at least 70 dp for the pad
+        float r = fan.near + Math.max(dp(10), Math.min(deep * 0.28f, deep - dp(163))); // at least 110 dp for the pad
         main.place(fan, r, r + dp(50));
         extra.place(fan, r + dp(53), r + dp(99));
         LinearLayout tools = (LinearLayout) dark.getParent();
@@ -165,7 +173,7 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
     /** The pad takes what the keys leave. */
     private void placePad() {
         if (fan == null) return;
-        float in = (blind ? main.r0 : extra.getVisibility() == View.VISIBLE ? extra.r1 : main.r1) + dp(3), out = fan.reach - dp(49);
+        float in = (blind ? main.r0 : extra.getVisibility() == View.VISIBLE ? extra.r1 : main.r1) + dp(3), out = fan.reach + (blind ? 0 : dp(Fan.BAR_DP));
         float[] a = fan.span(in, out);
         float strip = Fan.degrees(dp(46), (in + out) / 2), gap = Fan.degrees(dp(3), (in + out) / 2);
         rail.place(fan, in, out, a[0], a[0] + strip);
@@ -215,6 +223,7 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
     private void blind(boolean on) {
         blind = on;
         cover.setVisibility(on ? View.VISIBLE : View.GONE);
+        bar.setVisibility(on ? View.VISIBLE : View.GONE);
         main.setVisibility(on ? View.GONE : View.VISIBLE); // no keys to hit by accident, and a bigger pad
         render();
         WindowManager.LayoutParams p = getWindow().getAttributes();
@@ -266,19 +275,25 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
         return new Pie.Slice[8]; // no window has the focus, or it isn't known
     }
 
+    private void windowPie(JSONObject on, float x, float y) {
+        Pie.Slice all = slice("All windows", "all windows");
+        if (on == null) { pie.open(null, all, new Pie.Slice[8], x, y); return; }
+        if (!on.optBoolean("focused")) pieWindow = on.optString("id");
+        pie.open(on.optString("name"), all, new Pie.Slice[] {slice("Move right", "move window right"), slice("Full screen", "full screen"),
+                slice("Workspace down", "move window to previous workspace"), slice("Close", "close window"), slice("Move left", "move window left"),
+                slice("Narrower", "make window narrower"), slice("Workspace up", "move window to next workspace"), slice("Wider", "make window wider")}, x, y);
+    }
+
     @Override public boolean pieOpen(View from, float x, float y) {
         if (problem != null && from != main) return false;
         pieWindow = null;
-        if (from == bar) {
-            JSONObject on = bar.held();
-            Pie.Slice all = slice("All windows", "all windows");
-            if (on == null) pie.open(null, all, new Pie.Slice[8], x, y);
-            else {
-                if (!on.optBoolean("focused")) pieWindow = on.optString("id");
-                pie.open(on.optString("name"), all, new Pie.Slice[] {slice("Move right", "move window right"), slice("Full screen", "full screen"),
-                        slice("Workspace down", "move window to previous workspace"), slice("Close", "close window"), slice("Move left", "move window left"),
-                        slice("Narrower", "make window narrower"), slice("Workspace up", "move window to next workspace"), slice("Wider", "make window wider")}, x, y);
-            }
+        if (from == null) {
+            Pie.Slice[] chat = new Pie.Slice[8];
+            chat[6] = slice("New chat", "new chat");
+            chat[fit.right ? 5 : 7] = slice("Box is here", "chat box is here");
+            pie.open("Chat", null, chat, x, y);
+        } else if (from == bar) {
+            windowPie(bar.held(), x, y);
         } else if (from == rail) {
             Pie.Slice[] ends = new Pie.Slice[8];
             ends[2] = slice("Bottom", "scroll to bottom");
@@ -360,6 +375,8 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
                 k.add(act(MOD_NAMES[i], 1, () -> { if (problem == null) latch(code, !latched[code]); }).style(latched[code] ? 3 : 0));
             }
             k.add(key("Tab", TAB, 1));
+            k.add(key("Esc", ESC, 1));
+            k.add(windowKey());
         }
         return k;
     }
@@ -373,7 +390,8 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
         } else {
             k.add(enterKey());
             k.add(backKey());
-            k.add(key("Esc", ESC, 1));
+            k.add(appsKey());
+            k.add(chatKey());
         }
         k.add(moreKey());
         return k;
@@ -406,6 +424,114 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
         return k;
     }
 
+    /** Hold or slide to see every open app and slide to one, tap for the one before this. */
+    private KeyArc.Key appsKey() {
+        KeyArc.Key k = new KeyArc.Key("Apps", 1.05f, -3).style(3);
+        k.press = new KeyArc.Press() {
+            private float y0;
+            private final Runnable held = this::show;
+            private void show() {
+                handler.removeCallbacks(held);
+                if (problem != null) return;
+                grid.open(apps(), fit.right, y0);
+                w.feel(WindowBar.HOLD);
+            }
+            private boolean off; // it slid, so it isn't a tap
+            @Override public void down(float x, float y) { y0 = y; off = false; handler.postDelayed(held, 200); }
+            @Override public void move(float dx, float dy) {
+                if (!off && Math.hypot(dx, dy) > 10) { off = true; if (!grid.isOpen()) show(); }
+                if (grid.isOpen() && grid.move(look.dp(dx), look.dp(dy))) w.feel(WindowBar.TICK);
+            }
+            @Override public void up(boolean cancelled) {
+                handler.removeCallbacks(held);
+                boolean shown = grid.isOpen();
+                JSONObject to = grid.close();
+                if (cancelled || problem != null) return;
+                if (!shown && !off) {
+                    List<JSONObject> all = apps();
+                    to = all.isEmpty() ? null : all.get(0);
+                    if (to == null || to.optBoolean("focused")) { w.feel(WindowBar.END); return; }
+                }
+                if (to != null && !to.optBoolean("focused")) focus(to.optString("id"));
+            }
+        };
+        return k;
+    }
+
+    /** All open windows: the last used first, the one in front at the end. */
+    private List<JSONObject> apps() {
+        List<JSONObject> l = new ArrayList<>();
+        for (int i = 0; i < everywhere.length(); i++) l.add(everywhere.optJSONObject(i));
+        l.sort(java.util.Comparator.comparingInt(o -> {
+            int at = recent.indexOf(o.optString("id"));
+            return o.optBoolean("focused") ? Integer.MAX_VALUE : at < 0 ? recent.size() : at;
+        }));
+        return l;
+    }
+
+    /** Opens the menu for the window in front as soon as it is touched. */
+    private KeyArc.Key windowKey() {
+        KeyArc.Key k = new KeyArc.Key("Window", 1.3f, -4);
+        k.press = new KeyArc.Press() {
+            private float x0, y0;
+            @Override public void down(float x, float y) {
+                x0 = x;
+                y0 = y;
+                if (problem != null) return;
+                JSONObject on = null;
+                for (int i = 0; i < windows.length(); i++) if (windows.optJSONObject(i).optBoolean("focused")) on = windows.optJSONObject(i);
+                pieWindow = null;
+                windowPie(on, x, y);
+            }
+            @Override public void move(float dx, float dy) { pieMove(x0 + look.dp(dx), y0 + look.dp(dy)); }
+            @Override public void up(boolean cancelled) { if (pie.isOpen()) pieEnd(!cancelled); }
+        };
+        return k;
+    }
+
+    /** Tap to go to the chat box, slide up or down through the chats, threads or tabs, sideways through the windows, hold for a menu. */
+    private KeyArc.Key chatKey() {
+        KeyArc.Key k = new KeyArc.Key("Chat", 1.05f, -2);
+        k.press = new KeyArc.Press() {
+            private static final int STEP = 22, WIDE = 34;
+            private float x0, y0, x, y;
+            private boolean sliding, sideways, menu;
+            private int at; // the window gone to
+            private final Runnable held = () -> menu = pieOpen(null, x0, y0);
+            @Override public void down(float px, float py) { x0 = px; y0 = py; x = y = 0; sliding = menu = false; handler.postDelayed(held, 420); }
+            @Override public void move(float dx, float dy) {
+                if (menu) { pieMove(x0 + look.dp(dx), y0 + look.dp(dy)); return; }
+                if (!sliding) {
+                    if (Math.hypot(dx, dy) < 10) return;
+                    sliding = true;
+                    sideways = Math.abs(dx) > Math.abs(dy); // one or the other until the thumb lifts
+                    handler.removeCallbacks(held);
+                    for (at = windows.length() - 1; at > 0 && !windows.optJSONObject(at).optBoolean("focused"); ) at--;
+                }
+                if (sideways) {
+                    for (; Math.abs(dx - x) >= WIDE; x += WIDE * Math.signum(dx - x)) {
+                        int to = at + (dx > x ? 1 : -1);
+                        if (to < 0 || to >= windows.length()) { w.feel(WindowBar.END); continue; }
+                        at = to;
+                        focus(windows.optJSONObject(at).optString("id"));
+                        w.feel(WindowBar.TICK);
+                    }
+                    return;
+                }
+                for (; Math.abs(dy - y) >= STEP; y += STEP * Math.signum(dy - y)) {
+                    command(dy > y ? "next chat" : "previous chat");
+                    w.feel(WindowBar.TICK);
+                }
+            }
+            @Override public void up(boolean cancelled) {
+                handler.removeCallbacks(held);
+                if (menu) pieEnd(!cancelled);
+                else if (!sliding && !cancelled) command("chat box");
+            }
+        };
+        return k;
+    }
+
     private String build(KeyArc arc, List<KeyArc.Key> keys, String built) {
         StringBuilder sb = new StringBuilder();
         for (KeyArc.Key k : keys) sb.append(k.label).append('/').append(k.code).append('/').append(k.style).append(',');
@@ -420,7 +546,7 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
 
     /** Goes on release, because sliding up first makes it a new line instead. */
     private KeyArc.Key enterKey() {
-        KeyArc.Key k = new KeyArc.Key("Enter", 1.5f, ENTER).style(1);
+        KeyArc.Key k = new KeyArc.Key("Enter", 1.4f, ENTER).style(1);
         k.press = new KeyArc.Press() {
             private boolean line;
             @Override public void down(float x, float y) { line = false; }
@@ -445,7 +571,7 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
 
     /** Tap for one letter, hold to repeat, slide left for whole words: one more for each step. */
     private KeyArc.Key backKey() {
-        KeyArc.Key k = new KeyArc.Key("⌫", 1, BACK);
+        KeyArc.Key k = new KeyArc.Key("⌫", 0.95f, BACK);
         k.press = new KeyArc.Press() {
             private int words;
             private boolean sliding, repeating;
@@ -484,6 +610,7 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
         wifi.acquire();
         problem = "Connecting…";
         oldStatus = w.status;
+        pad.motion.scale = Motion.scale(w.prefs.getInt("speed", 0));
         live = new Live(w, this);
         stayOn();
         render();
@@ -496,10 +623,12 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
         wifi.release();
         live.close(); // the PC lets go of anything still pressed
         live = null;
+        pad.forget();
         handler.removeCallbacks(idle);
         Arrays.fill(latched, false);
         chord = false;
         pie.close();
+        grid.close();
         if (blind) blind(false);
         onStrip(null);
     }
@@ -507,8 +636,8 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
     @Override public void onConnection(boolean connected, String why) {
         problem = connected ? null : why == null ? "PC not reachable. Trying again…" : why;
         Arrays.fill(latched, false); // the PC released them
+        pad.forget();
         if (connected) {
-            if (w.prefs.contains("speed")) live.speed(w.prefs.getInt("speed", 0));
             w.refresh();
         }
         render();
@@ -516,6 +645,17 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
     @Override public void onStrip(JSONObject s) {
         kind = s == null || s.isNull("kind") ? null : s.optString("kind");
         bar.show(s);
+        JSONArray now = s == null ? null : s.optJSONArray("windows");
+        windows = now == null ? new JSONArray() : now;
+        JSONArray all = s == null ? null : s.optJSONArray("open");
+        everywhere = all == null ? windows : all; // an older PC side only tells about this workspace
+        for (int i = 0; i < everywhere.length(); i++) {
+            JSONObject o = everywhere.optJSONObject(i);
+            if (!o.optBoolean("focused")) continue;
+            recent.remove(o.optString("id"));
+            recent.add(0, o.optString("id"));
+            if (recent.size() > 50) recent.remove(50);
+        }
         render();
     }
     @Override public void onReply(JSONObject r) { w.commandReply(r); }
