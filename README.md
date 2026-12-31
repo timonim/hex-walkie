@@ -90,6 +90,16 @@ It is made for one setup, so a PC needs all of this: Linux with the Umbriel comp
 come from its `umbriel` command), Hex with the models named in `MODELS` in `server.py`, `wtype`, `ffmpeg`, python-evdev and access
 to `/dev/uinput`. The phone needs Android 14 or later and a USB cable for `install.sh`. The Bixby button is
 particular to Samsung phones, but the Talk key does the same on any; working with the screen off needs root.
+
+To start the server with the desktop, put this folder in `~/.local/share/hex-walkie` (or change the path in `hex-walkie.service`), then:
+
+    mkdir -p ~/.config/systemd/user
+    cp hex-walkie.service ~/.config/systemd/user/
+    systemctl --user daemon-reload
+    systemctl --user enable --now hex-walkie
+
+It has to start after Umbriel, which the file takes care of. Started earlier, it takes dictations but can't find any windows.
+
 Never pass on `token`, `key.pem`, `android/signing.jks` or an installed app's data: whoever has the token controls the PC.
 
 ## Licence
