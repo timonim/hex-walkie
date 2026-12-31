@@ -98,6 +98,11 @@ To start the server with the desktop, put this folder in `~/.local/share/hex-wal
     systemctl --user daemon-reload
     systemctl --user enable --now hex-walkie
 
+The first start makes the `token` and, with `openssl`, the certificate (`cert.pem`, `key.pem`). Then build the app and pair the phone
+over USB: `android/build.sh`, `android/install.sh`. The certificate is for the PC's address on the network, so give the PC a fixed one in
+the router. If the address does change, or it picked the wrong network (a VPN), delete `cert.pem` and `key.pem`, start the server once
+more, with `HEX_WALKIE_ADDRESS` set to choose the address yourself, and run `install.sh` again.
+
 It has to start after Umbriel, which the file takes care of. Started earlier, it takes dictations but can't find any windows.
 
 Never pass on `token`, `key.pem`, `android/signing.jks` or an installed app's data: whoever has the token controls the PC.

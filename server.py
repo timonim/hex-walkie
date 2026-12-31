@@ -12,6 +12,7 @@ import shutil
 import socket
 import ssl
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -29,6 +30,7 @@ HOST = "0.0.0.0"
 PORT = int(os.environ.get("HEX_WALKIE_PORT", "8765"))
 BASE_DIR = Path(__file__).resolve().parent
 TOKEN_FILE = BASE_DIR / "token"
+CERT_FILE, KEY_FILE = BASE_DIR / "cert.pem", BASE_DIR / "key.pem"
 HEX_BIN = os.environ.get("HEX_WALKIE_HEX", shutil.which("hex") or str(Path.home() / ".local/bin/hex"))
 HEX_SETTINGS = Path.home() / ".local/share/hex/settings.json"
 HEX_API = Path(os.environ.get("HEX_WALKIE_API", Path.home() / ".local/share/hex/local-api.json"))
@@ -72,6 +74,44 @@ def load_token() -> str:
     with os.fdopen(fd, "w") as f:
         f.write(token + "\n")
     return token
+
+
+def own_address() -> str:
+    """This PC's address on the network, waiting for one if the network isn't up yet."""
+    waiting = False
+    while True:
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect(("192.0.2.1", 9))  # sends nothing, only picks the network the PC would use
+                return s.getsockname()[0]
+        except OSError:
+            if not waiting:
+                print("[hex-walkie] Waiting for a network, to make the certificate for this PC's address", flush=True)
+                waiting = True
+            time.sleep(2)
+
+
+def ensure_cert():
+    """Makes the certificate the phone is paired with, if there is none. Never replaces one: that would unpair the phone."""
+    if CERT_FILE.exists() and KEY_FILE.exists():
+        return
+    for there, gone in ((CERT_FILE, KEY_FILE), (KEY_FILE, CERT_FILE)):
+        if there.exists():
+            sys.exit(f"[hex-walkie] {gone.name} is missing but {there.name} is there. Put {gone.name} back, "
+                     f"or delete {there.name} to get a new pair, and then pair the phone again.")
+    address = os.environ.get("HEX_WALKIE_ADDRESS") or own_address()
+    with tempfile.TemporaryDirectory(dir=BASE_DIR, prefix=".cert-") as tmp:  # private to this user
+        key, cert = Path(tmp) / "key.pem", Path(tmp) / "cert.pem"
+        try:
+            run_checked(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256", "-days", "3650",
+                         "-subj", "/CN=hex-walkie", "-addext", f"subjectAltName=IP:{address},DNS:localhost,IP:127.0.0.1",
+                         "-keyout", str(key), "-out", str(cert)], "Making the certificate with openssl", timeout=60)
+        except WalkieError as e:
+            sys.exit(f"[hex-walkie] {e}")
+        key.chmod(0o600)
+        key.rename(KEY_FILE)
+        cert.rename(CERT_FILE)
+    print(f"[hex-walkie] Made a certificate for {address}. Pair the phone with android/install.sh", flush=True)
 
 
 def run_cmd(cmd, timeout=30):
@@ -759,9 +799,10 @@ class WalkieServer(http.server.ThreadingHTTPServer):
 
 
 def main():
+    ensure_cert()
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-    ctx.load_cert_chain(certfile=str(BASE_DIR / "cert.pem"), keyfile=str(BASE_DIR / "key.pem"))
+    ctx.load_cert_chain(certfile=str(CERT_FILE), keyfile=str(KEY_FILE))
     server = WalkieServer((HOST, PORT), WalkieHandler, ctx)
     print(f"[hex-walkie] Listening on https://{HOST}:{PORT}", flush=True)
     server.serve_forever()
