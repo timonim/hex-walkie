@@ -27,8 +27,8 @@ pad with the scroll strip at the side, then the keys. The palm's corner does not
 first time, sweep the thumb in an arc from the side edge to the bottom; that sets the size and the hand (More > Fit to my
 thumb does it again). The arcs stop 82 dp above the bottom, because Android takes downward swipes there.
 
-- Pad: slow is fine, quick crosses the screen, and a flick makes the pointer fly on until you touch again. Slide off
-  the pad's edge and stay, and it keeps going. The numbers are at the top of `Motion.java`. Tap, then touch and move, to drag. Hold Volume Up and one thumb counts as three fingers.
+- Pad: slow is fine, quick crosses the screen, and a flick makes the pointer fly on until you touch again. Otherwise
+  it moves only while the thumb moves: sliding off the pad's edge changes nothing, and to go further, lift and start again. The numbers are at the top of `Motion.java`. Tap, then touch and move, to drag. Hold Volume Up and one thumb counts as three fingers.
 - Hold still, then slide: a menu around the thumb where only the direction counts. On the pad it follows the app (Copy is
   always up-left, Paste up-right) and letting go without sliding is a right click. On the scroll strip: top, bottom, dark screen. On the dots key: dark, language, launcher, screenshot, More.
 - Apps: hold it and every open app appears, from all workspaces, the last used nearest the thumb. Slide to one and let go.
@@ -37,12 +37,18 @@ thumb does it again). The arcs stop 82 dp above the bottom, because Android take
 - In the dark screen, where you cannot see the apps, an arc of windows lies outside the pad: sweep to walk through them, tap to
   go there, flick outward or inward for the next or previous workspace, hold for the window menu.
 - Scroll strip: slide, flick, or keep circling to scroll without end; circle the other way to go back.
-- Chat: tap to go to the app's chat box, slide up or down for the previous or next thread (T3 Code), chat (Telegram) or tab
+- T3: always T3 Code, from any app. Tap to go there (or start it) and dictate, slide up or down for the previous or next
+  thread, hold for a new thread or search.
+- Go: a ready answer for T3 Code, sent at once. Tap for "Go ahead", slide for Yes, No, Continue, You choose, Explain, Test it,
+  Commit or Status; the words are `QUICK` in `chat.py`. From another app it only brings T3 Code to the front, so nothing is
+  sent to a thread you can't see.
+- Talk, by the thumb's joint: hold it while you speak, like Bixby. Touching the pad meanwhile drops it, because then it was the palm.
+- Chat (after the dots key): for the other apps. Tap to go to the app's chat box, slide up or down for the previous or next thread (T3 Code), chat (Telegram) or tab
   (browsers, terminals), sideways for the windows, hold for a new one. A chat box is remembered once you click low in the middle of a window and then
   dictate, or with hold > Box is here; they are in `chat-boxes.json`. T3 Code takes a dictation without any click, unless
   another text field or a terminal has the cursor.
 - Keys: Enter, up for a new line. Backspace, left to delete words. Dots: slide to move the text cursor, tap for Esc,
-  modifiers, arrows and Window. Ctrl, Shift, Alt and Super stay down until the next key.
+  modifiers, arrows, Chat and Window. Ctrl, Shift, Alt and Super stay down until the next key.
 - For 20 seconds after a dictation a second arc offers Send, the other language and Remove. By voice it works for 60 seconds.
   Only in the same window.
 - Triple tap Bixby: opens this screen, also from a dark, locked phone.

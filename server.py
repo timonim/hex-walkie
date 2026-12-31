@@ -317,6 +317,23 @@ def paste_text(text: str, auto_send: bool = False):
     return text
 
 
+def text_waits():
+    """Whether our own text is probably still right before the cursor, not sent."""
+    return bool(last_paste and last_paste[0] == focused_app() and time.monotonic() - last_paste[1] < JOIN_SECONDS)
+
+
+def send_text(text, joined):
+    """Callers hold WALKIE.lock."""
+    global last_paste
+    paste_text(" " + text if joined else text)
+    last_paste = None
+    time.sleep(0.25)  # the paste may have to put the cursor in the message box first
+    run_checked(["wtype", "-k", "Return"], "Enter key")
+
+
+chat.send, chat.unsent = send_text, text_waits
+
+
 def restore_clipboard(previous):
     """Releases CLIPBOARD, which paste_text acquired."""
     try:

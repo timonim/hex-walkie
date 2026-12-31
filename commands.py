@@ -668,6 +668,12 @@ RULES = [
     (GO + r"(first|second|third|fourth|fifth|sixth|seventh|eighth) tab",
      lambda pc, o: key_action(pc, "alt+" + ORDINALS[o], "Tab " + ORDINALS[o])),
     (GO + r"last tab", lambda pc: key_action(pc, "alt+9", "Last tab")),
+    # T3 Code, whatever is in front
+    (r"t3 (?:chat|thread|box)", lambda pc: chat().t3(pc)),
+    (GO + r"(next|previous|new) t3 (?:chat|thread|conversation)", lambda pc, way: chat().t3_step(pc, way)),
+    (r"tell t3 (" + "|".join(["go ahead", "continue", "yes", "no", "you choose", "explain", "test it", "commit", "status"]) + ")",
+     lambda pc, said: chat().quick(pc, said)),
+    (r"search t3(?: code)?", lambda pc: chat().t3(pc, "ctrl+k", "Search T3 Code")),
     # Chats
     (r"(?:go to )?(?:chat|message|text) (?:box|field)|write here", lambda pc: chat().go(pc)),
     (r"(?:chat|message|text) (?:box|field) (?:is )?here", lambda pc: chat().set_here(pc)),

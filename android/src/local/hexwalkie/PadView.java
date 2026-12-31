@@ -34,11 +34,13 @@ final class PadView extends View {
     private Fan fan;
     private float r0, r1, a0, a1;
     void place(Fan f, float r0, float r1, float a0, float a1) { fan = f; this.r0 = r0; this.r1 = r1; this.a0 = a0; this.a1 = a1; invalidate(); }
-    private boolean mine(MotionEvent e) {
+    /** Whether a touch starting here is for the pad. */
+    boolean mine(MotionEvent e) {
         if (fan == null) return false;
         float r = fan.r(e.getX(), e.getY()), a = fan.angle(e.getX(), e.getY());
         return r >= r0 && r <= r1 && a >= a0 - 1 && a <= a1 + 6;
     }
+    boolean touched() { return fingers > 0; }
     private final Runnable held = () -> {
         if (!still || !single || chord || spent) return;
         spent = true; // the rest of this touch means nothing
@@ -88,57 +90,26 @@ final class PadView extends View {
         invalidate();
     }
     /** The connection ended: the PC has let go by itself. */
-    void forget() { removeCallbacks(release); button = dragging = coasting = false; stopGlide(); }
+    void forget() { removeCallbacks(release); button = dragging = coasting = false; }
 
-    // ---- at the end of the thumb's reach the pointer keeps going ----
+    // The pointer moves only as the thumb moves. A touch that began on the pad goes on anywhere on the screen, with nothing
+    // special at the pad's edge; to go further, lift and start again.
 
-    private static final int REST_MS = 90;
-    private static final float WAY_MM = 1.2f;
-    private float restX, restY, wayX, wayY;
-    private long restAt, glideAt;
-    private boolean gliding;
-    private final Runnable glide = this::glide;
-
-    private boolean atTheEnd() {
-        float r = fan.r(px[0], py[0]), edge = look.dp(12);
-        return r > Math.min(r1 - look.dp(2), fan.reach + look.dp(30)) || r < r0 - look.dp(24) || px[0] < edge || px[0] > getWidth() - edge || py[0] > getHeight() - edge;
-    }
-    /** Follows which way the thumb is going, and starts the glide once it rests at the end of its reach. */
-    private void track(long now) {
-        float x = px[0] * finger.mmX, y = py[0] * finger.mmY, dx = x - restX, dy = y - restY;
-        if (Math.hypot(dx, dy) > WAY_MM) {
-            if (gliding && dx * wayX + dy * wayY < 0) { stopGlide(); wayX = wayY = 0; } // pulled back
-            wayX = 0.6f * wayX + dx;
-            wayY = 0.6f * wayY + dy;
-            restX = x;
-            restY = y;
-            restAt = now;
-        }
-        if (!atTheEnd()) stopGlide();
-        else if (!gliding) { removeCallbacks(glide); postDelayed(glide, Math.max(1, restAt + REST_MS - now)); }
-    }
-    private void stopGlide() { gliding = false; removeCallbacks(glide); }
-    private void glide() {
-        double way = Math.hypot(wayX, wayY);
-        if (fingers != 1 || still || spent || chord || way < 0.5 || !atTheEnd()) { gliding = false; return; }
-        long now = SystemClock.uptimeMillis();
-        if (!gliding) { gliding = true; glideAt = stepAt = now; host.feel(WindowBar.TICK); }
-        float step = motion.glide(now - glideAt) * Math.min(40, now - stepAt) / 1000f;
-        stepAt = now;
-        point((float) (wayX / way * step), (float) (wayY / way * step));
-        postOnAnimation(glide);
+    /** Whether a throw may start here. Slipping off the pad or the glass is no flick. */
+    private boolean inside(MotionEvent e) {
+        float edge = look.dp(12), r = fan.r(e.getX(), e.getY()), a = fan.angle(e.getX(), e.getY());
+        return r >= r0 && r <= r1 && a >= a0 && a <= a1 && e.getX() > edge && e.getX() < getWidth() - edge && e.getY() < getHeight() - edge;
     }
     private void one(MotionEvent e) {
         long now = e.getEventTime();
         float x = px[0] * finger.mmX, y = py[0] * finger.mmY;
-        if (!still && !gliding && (x != lastX || y != lastY)) {
+        if (!still && (x != lastX || y != lastY)) {
             float[] d = motion.move(x - lastX, y - lastY, now - lastAt);
             point(d[0], d[1]);
         }
         if (x != lastX || y != lastY) lastAt = now;
         lastX = x;
         lastY = y;
-        if (!still) track(now);
     }
 
     PadView(Context c, Look look, Host host) {
@@ -164,23 +135,19 @@ final class PadView extends View {
             still = single = true;
             spent = false;
             chord = host.chord();
-            stopGlide();
             caught = coasting;
             coasting = false;
             motion.start();
             if (button && !chord) { removeCallbacks(release); again = true; } else again = false;
-            wayX = wayY = owedX = owedY = 0;
+            owedX = owedY = 0;
             lastX = downX * finger.mmX;
             lastY = downY * finger.mmY;
             lastAt = downAt;
-            restX = downX * finger.mmX;
-            restY = downY * finger.mmY;
-            restAt = downAt;
             removeCallbacks(held);
             // Right after a tap, holding means the start of a drag.
             if (!chord && !again && !caught && downAt - tapAt > AFTER_TAP_MS) postDelayed(held, HOLD_MS);
         }
-        if (action == MotionEvent.ACTION_POINTER_DOWN) { single = false; button(false); stopGlide(); }
+        if (action == MotionEvent.ACTION_POINTER_DOWN) { single = false; button(false); }
         boolean none = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL;
         float dx = (e.getX() - downX) * finger.mmX, dy = (e.getY() - downY) * finger.mmY;
         if (e.getPointerCount() == 1 && Math.hypot(dx, dy) > STILL_MM && still) {
@@ -202,7 +169,7 @@ final class PadView extends View {
             } else if (button) {
                 if (action == MotionEvent.ACTION_CANCEL) button(false);
                 else postDelayed(release, dragging ? DRAG_LIFT_MS : 1); // time to put the thumb back and drag on
-            } else if (action == MotionEvent.ACTION_UP && single && !still && !spent && !chord && !gliding
+            } else if (action == MotionEvent.ACTION_UP && single && !still && !spent && !chord && inside(e)
                     && motion.thrown(e.getEventTime() - lastAt)) {
                 coasting = true;
                 stepAt = SystemClock.uptimeMillis();
@@ -237,7 +204,6 @@ final class PadView extends View {
         fingers = n;
         if (single) {
             if (n == 1) one(e);
-            else stopGlide();
         } else host.touches(Finger.frame(n, ids, xs, ys));
         invalidate();
         return true;

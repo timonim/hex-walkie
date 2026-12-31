@@ -47,6 +47,7 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
     private View cover, fitting;
     private PadView pad;
     private RailView rail;
+    private TalkPad talk;
     private WindowBar bar;
     private Pie pie;
     private AppGrid grid;
@@ -97,7 +98,7 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
         info.addView(heard, below(4, 0));
         ((LinearLayout.LayoutParams) heard.getLayoutParams()).weight = 1;
         hint = look.label(15, 500, look.dim);
-        hint.setText("Flick: the pointer flies on. Tap: click.\nTap, then touch and move: drag.\nHold Apps, then slide: go to any app.\nSlide on Chat: up or down for threads.");
+        hint.setText("Tap: click. Tap, then touch and move: drag.\nHold Apps, then slide: go to any app.\nT3: go to T3 Code. Slide up or down: threads.\nGo: tells T3 to go ahead. Slide: more replies.");
         hint.setLineSpacing(dp(4), 1);
         info.addView(hint, below(4, -2));
         info.setOnClickListener(v -> { if (blind) blind(false); });
@@ -114,16 +115,25 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
         tools.addView(warning, rest);
         info.addView(tools, below(6, dp(44)));
 
-        View palm = new View(this); // the palm may rest on the screen without blocking the thumb
-        palm.setOnTouchListener((v, e) -> true);
+        pad = new PadView(this, look, this);
+        // Over the pad, so that a palm touching beside it blocks nothing and never counts as the pad's second finger.
+        View palm = new View(this);
+        palm.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() != MotionEvent.ACTION_DOWN) return true;
+            if (!pad.mine(e)) return true;
+            if (talkDown) cancelTalk(); // the thumb is on the pad, so that was the palm
+            return false;
+        });
+        frame.addView(pad);
         frame.addView(palm);
         frame.addView(info, new FrameLayout.LayoutParams(-1, dp(150)));
-        pad = new PadView(this, look, this);
         rail = new RailView(this, look, this::touches, this);
         bar = new WindowBar(this, look, this);
         extra = new KeyArc(this, look);
         main = new KeyArc(this, look);
-        for (View v : new View[] {pad, rail, bar, extra, main}) frame.addView(v);
+        talk = new TalkPad(this, look, w);
+        talk.setOnTouchListener(this::talkTouch);
+        for (View v : new View[] {talk, rail, bar, extra, main}) frame.addView(v);
         bar.setVisibility(View.GONE);
         cover = new View(this); // takes no touches, so everything under it keeps working
         cover.setBackgroundColor(Color.BLACK);
@@ -159,6 +169,13 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
         float r = fan.near + Math.max(dp(10), Math.min(deep * 0.28f, deep - dp(163))); // at least 110 dp for the pad
         main.place(fan, r, r + dp(50));
         extra.place(fan, r + dp(53), r + dp(99));
+        float[] h = fan.hollow(r);
+        float big = Math.min(h[2], dp(60));
+        talk.setVisibility(big < dp(24) ? View.GONE : View.VISIBLE);
+        FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(Math.round(2 * big), Math.round(2 * big), Gravity.TOP | Gravity.LEFT);
+        at.leftMargin = Math.round(h[0] - big);
+        at.topMargin = Math.round(h[1] - big);
+        talk.setLayoutParams(at);
         LinearLayout tools = (LinearLayout) dark.getParent();
         tools.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         tools.setGravity(fit.right ? Gravity.END : Gravity.START);
@@ -233,6 +250,42 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
             android.widget.Toast.makeText(this, "Pad, scroll strip and windows still work. For light, hold the scroll strip and slide inward", android.widget.Toast.LENGTH_LONG).show();
             releaseModifiers();
         }
+    }
+
+    // ---- the talk button, by the thumb's joint ----
+
+    private static final int BRUSH_MS = 100; // shorter touches there change nothing at all
+    private boolean talkDown, talking;
+    private long talkAt;
+    private final Runnable talkStart = () -> { talkAt = android.os.SystemClock.uptimeMillis(); talking = w.start(false); };
+
+    private boolean talkTouch(View v, MotionEvent e) {
+        int a = e.getActionMasked();
+        if (a == MotionEvent.ACTION_DOWN) {
+            float half = v.getWidth() / 2f;
+            if (Math.hypot(e.getX() - half, e.getY() - half) > half) return false;
+            if (pad.touched()) return true; // the palm, while the thumb is on the pad
+            talkDown = true;
+            handler.postDelayed(talkStart, BRUSH_MS);
+        } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) endTalk();
+        return true;
+    }
+    private void endTalk() {
+        if (!talkDown) return;
+        talkDown = false;
+        handler.removeCallbacks(talkStart);
+        if (talking && android.os.SystemClock.uptimeMillis() - talkAt >= Walkie.HOLD_MS) w.stop();
+        else {
+            if (talking) w.discard();
+            if (talking || !w.recording()) w.note("Hold Talk while you speak");
+        }
+        talking = false;
+    }
+    private void cancelTalk() {
+        talkDown = false;
+        handler.removeCallbacks(talkStart);
+        if (talking) { w.discard(); w.tell("Dictation dropped: the pad was touched"); }
+        talking = false;
     }
 
     // ---- side buttons ----
@@ -387,11 +440,13 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
             int[] codes = fit.right ? new int[] {RIGHT, DOWN, UP, LEFT} : new int[] {LEFT, UP, DOWN, RIGHT}; // always ← ↑ ↓ → on screen
             String[] names = {"←", "→", "↑", "↓"};
             for (int c : codes) k.add(key(names[c - LEFT], c, 1));
+            k.add(chatKey());
         } else {
             k.add(enterKey());
             k.add(backKey());
             k.add(appsKey());
-            k.add(chatKey());
+            k.add(t3Key());
+            k.add(goKey());
         }
         k.add(moreKey());
         return k;
@@ -399,7 +454,7 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
 
     /** Tap for the second page, slide to move the text cursor, hold for a menu. */
     private KeyArc.Key moreKey() {
-        KeyArc.Key k = new KeyArc.Key(second ? "Keys" : "• • •", 0.9f, -1).style(second ? 3 : 0);
+        KeyArc.Key k = new KeyArc.Key(second ? "Keys" : "• • •", 0.85f, -1).style(second ? 3 : 0);
         k.press = new KeyArc.Press() {
             private float x0, y0, x, y;
             private boolean sliding, menu;
@@ -426,7 +481,7 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
 
     /** Hold or slide to see every open app and slide to one, tap for the one before this. */
     private KeyArc.Key appsKey() {
-        KeyArc.Key k = new KeyArc.Key("Apps", 1.05f, -3).style(3);
+        KeyArc.Key k = new KeyArc.Key("Apps", 1.05f, -3);
         k.press = new KeyArc.Press() {
             private float y0;
             private final Runnable held = this::show;
@@ -489,6 +544,69 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
         return k;
     }
 
+    /** Always T3 Code, whatever is in front: tap to go there, slide up or down through its threads, hold for a menu. */
+    private KeyArc.Key t3Key() {
+        KeyArc.Key k = new KeyArc.Key("T3", 1.05f, -5).style(3);
+        k.press = new KeyArc.Press() {
+            private static final int STEP = 22;
+            private float x0, y0, y;
+            private boolean sliding, off, menu; // off: it slid, so it isn't a tap
+            private final Runnable held = () -> { off = true; menu = t3Pie(x0, y0); };
+            @Override public void down(float px, float py) { x0 = px; y0 = py; y = 0; sliding = off = menu = false; handler.postDelayed(held, 420); }
+            @Override public void move(float dx, float dy) {
+                if (menu) { pieMove(x0 + look.dp(dx), y0 + look.dp(dy)); return; }
+                if (!sliding) {
+                    if (off || Math.hypot(dx, dy) < 10) return;
+                    sliding = off = true;
+                    handler.removeCallbacks(held);
+                }
+                for (; Math.abs(dy - y) >= STEP; y += STEP * Math.signum(dy - y)) {
+                    command(dy > y ? "next t3 thread" : "previous t3 thread");
+                    w.feel(WindowBar.TICK);
+                }
+            }
+            @Override public void up(boolean cancelled) {
+                handler.removeCallbacks(held);
+                if (menu) pieEnd(!cancelled);
+                else if (!off && !cancelled) command("t3 chat");
+            }
+        };
+        return k;
+    }
+    /** A ready answer for T3 Code, sent at once: tap for "Go ahead", slide for the others. The words are in chat.py. */
+    private KeyArc.Key goKey() {
+        KeyArc.Key k = new KeyArc.Key("Go", 0.95f, -6).style(3);
+        k.press = new KeyArc.Press() {
+            private float x0, y0;
+            @Override public void down(float x, float y) {
+                x0 = x;
+                y0 = y;
+                if (problem != null) return;
+                pieWindow = null;
+                pie.open("Send", reply("Go ahead"), new Pie.Slice[] {reply("Yes"), reply("Commit"), reply("Status"), reply("Test it"),
+                        reply("No"), reply("Explain"), reply("Continue"), reply("You choose")}, x, y);
+            }
+            @Override public void move(float dx, float dy) { pieMove(x0 + look.dp(dx), y0 + look.dp(dy)); }
+            @Override public void up(boolean cancelled) {
+                if (pie.isOpen()) pieEnd(!cancelled);
+                else if (!cancelled) w.tell("The PC isn't connected. Nothing was sent");
+            }
+        };
+        return k;
+    }
+    private static Pie.Slice reply(String label) { return slice(label, "tell t3 " + label.toLowerCase(java.util.Locale.ROOT)); }
+
+    private boolean t3Pie(float x, float y) {
+        if (problem != null) return false;
+        pieWindow = null;
+        Pie.Slice[] t3 = new Pie.Slice[8];
+        t3[6] = slice("New thread", "new t3 thread");
+        t3[fit.right ? 4 : 0] = slice("Search", "search t3");
+        pie.open("T3", null, t3, x, y);
+        w.feel(WindowBar.HOLD);
+        return true;
+    }
+
     /** Tap to go to the chat box, slide up or down through the chats, threads or tabs, sideways through the windows, hold for a menu. */
     private KeyArc.Key chatKey() {
         KeyArc.Key k = new KeyArc.Key("Chat", 1.05f, -2);
@@ -546,7 +664,7 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
 
     /** Goes on release, because sliding up first makes it a new line instead. */
     private KeyArc.Key enterKey() {
-        KeyArc.Key k = new KeyArc.Key("Enter", 1.4f, ENTER).style(1);
+        KeyArc.Key k = new KeyArc.Key("Enter", 1.25f, ENTER).style(1);
         k.press = new KeyArc.Press() {
             private boolean line;
             @Override public void down(float x, float y) { line = false; }
@@ -621,6 +739,7 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
         if (front == this) front = null;
         if (w.listener == onChange) w.listener = null;
         wifi.release();
+        endTalk();
         live.close(); // the PC lets go of anything still pressed
         live = null;
         pad.forget();
@@ -669,6 +788,9 @@ public class TouchActivity extends Activity implements Live.Listener, PadView.Ho
         boolean news = !w.status.equals(oldStatus);
         status.setText(news ? w.status : "");
         heard.setText(news && w.text != null ? w.text : "");
+        if (w.recording()) talk.show(TalkPad.LISTENING, "Listening", w.recordingCommand() ? look.tertiary : look.primary, w.recordingCommand() ? look.onTertiary : look.onPrimary);
+        else if (w.sending > 0) talk.show(TalkPad.SENDING, "Sending", look.secondaryBox, look.onSecondaryBox);
+        else talk.show(TalkPad.IDLE, "Talk", look.primaryBox, look.onPrimaryBox);
         int unsent = w.sending > 0 ? 0 : w.unsent().length;
         if (!ButtonService.running) warning.colors(look.errorBox, look.onErrorBox).tap(() -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))).setText("Side buttons off");
         else if (unsent > 0) warning.colors(look.secondaryBox, look.onSecondaryBox).tap(() -> w.retryUnsent()).setText("Paste " + unsent + " unsent");

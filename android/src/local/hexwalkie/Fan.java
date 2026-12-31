@@ -53,6 +53,18 @@ final class Fan {
     private boolean inside(float r0, float r1, float a) { return inside(x(r0, a), y(r0, a)) && inside(x(r1, a), y(r1, a)); }
     private boolean inside(float x, float y) { return x > 7 * dp && x < width - 7 * dp && y < height - LOW_DP * dp; }
 
+    /** The biggest circle in the hollow inside this radius, by the joint, as {x, y, radius}. */
+    float[] hollow(float r0) {
+        float[] best = {0, 0, 0};
+        float side = 8 * dp, step = 3 * dp;
+        for (float x = side; x < width - side; x += step)
+            for (float y = Math.max(0, cy - r0); y < height - LOW_DP * dp; y += step) {
+                float r = Math.min(Math.min(r0 - 5 * dp - r(x, y), height - LOW_DP * dp - y), Math.min(x, width - x) - side);
+                if (r > best[2]) best = new float[] {x, y, r};
+            }
+        return best;
+    }
+
     /** A piece of a band with round corners. */
     void draw(Canvas c, Paint p, float r0, float r1, float a0, float a1, float corner) {
         corner = Math.min(corner, Math.min((r1 - r0) / 2, (float) Math.toRadians(a1 - a0) * (r0 + r1) / 4) - 0.5f);

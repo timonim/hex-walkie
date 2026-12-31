@@ -68,7 +68,9 @@ final class TalkPad extends View {
         }
         path.close();
         canvas.drawPath(path, fill);
-        ink.setTextSize(Math.min(size, max * 0.27f)); // stays inside a small shape
+        ink.setTextSize(size);
+        float wide = ink.measureText(label), room = max * 1.3f;
+        if (wide > room) ink.setTextSize(size * room / wide); // stays inside a small shape
         canvas.drawText(label, cx, cy - (ink.ascent() + ink.descent()) / 2, ink);
         if (moving || loud > 0.01f) postInvalidateOnAnimation(); else last = 0;
     }

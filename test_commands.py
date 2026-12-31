@@ -36,6 +36,11 @@ CASES = [
     ("next tab", "zen", "Next tab"), ("previous tab", "zen", "Previous tab"), ("tab three", "zen", "Tab 3"),
     ("reopen tab", "zen", "Reopen tab"), ("last tab", "zen", "Last tab"), ("go to the second tab", "zen", "Tab 2"),
     ("next chat", "t3code", "Next chat"), ("previous thread", "t3code", "Previous chat"), ("new thread", "t3code", "New chat"),
+    ("t3 chat", "zen", "T3 Code"), ("t3 chat", "t3code", "Just dictate, T3 Code puts it in the message box"),
+    ("next t3 thread", "zen", "Next T3 thread"), ("previous t3 thread", "t3code", "Previous T3 thread"),
+    ("new t3 thread", "ghostty", "New T3 thread"), ("search t3", "zen", "Search T3 Code"),
+    ("tell t3 go ahead", "t3code", "Sent to T3: Go ahead."), ("tell T3 yes", "t3code", "Sent to T3: Yes."),
+    ("tell t3 go ahead", "zen", "Go to T3 Code first"),
     ("next chat", "zen", "Next tab"), ("chat box is here", "zen", "Chat box remembered for Zen Browser"),
     ("chat box", "zen", "!"), ("chat box", "t3code", "Just dictate, T3 Code puts it in the message box"),
     ("go back", "zen", "Back"), ("refresh the page", "zen", "Refresh"), ("zoom in", "zen", "Zoom in"),
@@ -118,5 +123,10 @@ if __name__ == "__main__":
     if [[x["id"] for x in strip[k]] for k in ("windows", "open")] != [["a", "b"], ["a", "b", "far"]]:
         bad += 1
         print("wrong windows:", strip)
+    for said in c.chat().QUICK:  # each one the phone offers
+        total += 1
+        if decide("tell t3 " + said, "t3code") != "Sent to T3: " + c.chat().QUICK[said]:
+            bad += 1
+            print("ready answer not understood:", said)
     print(f"{total - bad}/{total} right")
     sys.exit(bool(bad))

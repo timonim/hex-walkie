@@ -5,7 +5,6 @@ final class Motion {
     // Pixels per millimetre: fine enough for a small button when slow, across a 2560 pixel screen in one swipe when fast.
     private static final float FINE = 8.5f, COARSE = 60, SLOW = 16, QUICK = 130; // the last two in mm per second
     private static final float COAST_MS = 105, COAST_FROM = 900, COAST_MAX = 6500; // pixels per second
-    private static final float GLIDE_FROM = 900, GLIDE_TO = 3200, GLIDE_MS = 700;
     float scale = 1; // the speed slider
     float vx, vy; // pixels per second
     private float mmps;
@@ -46,11 +45,5 @@ final class Motion {
         vx *= keep;
         vy *= keep;
         return d;
-    }
-
-    /** Pixels per second at the end of the thumb's reach, this long after it got there. */
-    float glide(float ms) {
-        float t = Math.min(1, ms / GLIDE_MS);
-        return (GLIDE_FROM + (GLIDE_TO - GLIDE_FROM) * t * t) * scale;
     }
 }

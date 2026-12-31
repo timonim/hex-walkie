@@ -394,6 +394,8 @@ final class Walkie {
         });
     }
 
+    /** Without a buzz. */
+    void note(String s) { say(s, null); }
     void tell(String s) { buzzFail(); say(s, null); }
 
     void confirm() { answer(false); }
